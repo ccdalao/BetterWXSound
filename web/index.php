@@ -22,7 +22,7 @@ $ringtones_count_stmt->close();
 
 // 获取最受欢迎的铃声（下载量最高的前3个）
 $popular_ringtones_stmt = $mysqli->prepare("
-    SELECT r.id, r.title, r.download_count, r.like_count, u.username
+    SELECT r.id, r.title, r.sound_type, r.download_count, r.like_count, u.username
     FROM ringtones r
     JOIN users u ON r.user_id = u.id
     WHERE r.approved = 1
@@ -39,7 +39,7 @@ $popular_ringtones_stmt->close();
 
 // 获取最新的铃声（最近上传的前3个）
 $latest_ringtones_stmt = $mysqli->prepare("
-    SELECT r.id, r.title, r.upload_date, u.username
+    SELECT r.id, r.title, r.sound_type, r.upload_date, u.username
     FROM ringtones r
     JOIN users u ON r.user_id = u.id
     WHERE r.approved = 1
@@ -127,8 +127,11 @@ $latest_ringtones_stmt->close();
                 <a href="download.php" class="btn btn-light btn-lg me-2">
                     <i class="bi bi-download"></i> 下载客户端
                 </a>
-                <a href="ringtones.php" class="btn btn-outline-light btn-lg">
-                    <i class="bi bi-music-note-list"></i> 浏览铃声
+                <a href="notify_ringtones.php" class="btn btn-outline-light btn-lg">
+                    <i class="bi bi-bell"></i> 通知铃声
+                </a>
+                <a href="call_ringtones.php" class="btn btn-outline-light btn-lg">
+                    <i class="bi bi-telephone"></i> 来电铃声
                 </a>
             </div>
         </div>
@@ -202,6 +205,7 @@ $latest_ringtones_stmt->close();
                 <div class="card h-100">
                     <div class="card-body">
                         <h5 class="card-title"><?php echo htmlspecialchars($ringtone['title']); ?></h5>
+                        <p class="card-text text-primary"><?php echo ($ringtone['sound_type'] ?? 'notify') === 'call_ring' ? '通话来电铃声' : '新消息通知'; ?></p>
                         <p class="card-text text-muted">上传者: <?php echo htmlspecialchars($ringtone['username']); ?></p>
                         <div class="d-flex justify-content-between">
                             <span class="badge bg-info">
@@ -263,6 +267,7 @@ $latest_ringtones_stmt->close();
                 <div class="card h-100">
                     <div class="card-body">
                         <h5 class="card-title"><?php echo htmlspecialchars($ringtone['title']); ?></h5>
+                        <p class="card-text text-primary"><?php echo ($ringtone['sound_type'] ?? 'notify') === 'call_ring' ? '通话来电铃声' : '新消息通知'; ?></p>
                         <p class="card-text text-muted">上传者: <?php echo htmlspecialchars($ringtone['username']); ?></p>
                         <p class="card-text">
                             <small class="text-muted">

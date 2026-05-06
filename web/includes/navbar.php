@@ -18,6 +18,12 @@ $current_page = basename($_SERVER['PHP_SELF'] ?? '');
                 <li class="nav-item">
                     <a class="nav-link <?php echo $current_page === 'ringtones.php' ? 'is-active' : ''; ?>" href="ringtones.php">铃声库</a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link <?php echo $current_page === 'notify_ringtones.php' ? 'is-active' : ''; ?>" href="notify_ringtones.php">通知铃声</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link <?php echo $current_page === 'call_ringtones.php' ? 'is-active' : ''; ?>" href="call_ringtones.php">来电铃声</a>
+                </li>
                 <?php if (is_logged_in()): ?>
                 <li class="nav-item">
                     <a class="nav-link <?php echo $current_page === 'upload.php' ? 'is-active' : ''; ?>" href="upload.php">上传铃声</a>

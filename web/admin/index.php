@@ -104,6 +104,7 @@ $stmt->close();
                             <tr>
                                 <th>ID</th>
                                 <th>标题</th>
+                                <th>类型</th>
                                 <th>描述</th>
                                 <th>上传者</th>
                                 <th>上传时间</th>
@@ -118,6 +119,7 @@ $stmt->close();
                                 <tr>
                                     <td><?php echo $ringtone['id']; ?></td>
                                     <td><?php echo htmlspecialchars($ringtone['title']); ?></td>
+                                    <td><?php echo ($ringtone['sound_type'] ?? 'notify') === 'call_ring' ? '通话来电铃声' : '新消息通知'; ?></td>
                                     <td>
                                         <?php echo !empty($ringtone['description']) ? 
                                             (strlen($ringtone['description']) > 50 ? 

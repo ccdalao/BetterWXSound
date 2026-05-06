@@ -15,6 +15,11 @@ $allowed_sound_types = ['notify', 'call_ring'];
 if (!in_array($sound_type, $allowed_sound_types, true)) {
     $sound_type = 'notify';
 }
+$page_title = $sound_type === 'call_ring' ? '通话来电铃声库' : '新消息通知铃声库';
+$page_subtitle = $sound_type === 'call_ring'
+    ? '浏览、试听、下载用于微信 4.x 通话来电铃声的在线资源。'
+    : '浏览、试听、下载用于微信提示音的新消息通知资源。';
+$self_page = basename($_SERVER['PHP_SELF'] ?? 'ringtones.php');
 
 // 构建查询
 $where_clause = "WHERE approved = 1 AND sound_type = ?";
@@ -70,7 +75,7 @@ $stmt->close();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>铃声库 - 微信提示音修改器</title>
+    <title><?php echo $page_title; ?> - 微信提示音修改器</title>
     <link rel="stylesheet" href="assets/site.css?v=18">
     <style>
         body {
@@ -92,11 +97,11 @@ $stmt->close();
         <?php include 'includes/navbar.php'; ?>
         
         <div class="content-container">
-            <h2 class="page-title">铃声库</h2>
-            <p class="page-subtitle">支持搜索、试听、下载和点赞，当前按铃声类型分别展示已审核通过的资源。</p>
+            <h2 class="page-title"><?php echo $page_title; ?></h2>
+            <p class="page-subtitle"><?php echo $page_subtitle; ?></p>
             
             <!-- 搜索表单 -->
-            <form action="ringtones.php" method="get" class="mb-4">
+            <form action="<?php echo htmlspecialchars($self_page); ?>" method="get" class="mb-4">
                 <input type="hidden" name="sound_type" value="<?php echo htmlspecialchars($sound_type); ?>">
                 <div class="input-group">
                     <input type="text" class="form-control" placeholder="搜索铃声..." name="search" value="<?php echo htmlspecialchars($search_term); ?>">

@@ -981,19 +981,19 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         online_tab_layout.setContentsMargins(5, 5, 5, 5)
         online_tab_layout.setSpacing(5)
 
+        self.online_type_tab_widget = QTabWidget()
+        self.online_type_tab_widget.addTab(QWidget(), "新消息通知")
+        self.online_type_tab_widget.addTab(QWidget(), "通话来电铃声")
+        self.online_type_tab_widget.setToolTip("按铃声类型分别浏览在线资源")
+        self.online_type_tab_widget.setFixedHeight(42)
+        online_tab_layout.addWidget(self.online_type_tab_widget)
+
         online_controls_layout = QHBoxLayout()
         self.sort_by_combo = QComboBox()
         self.sort_by_combo.addItems(["最新上传", "最多下载", "最多点赞", "标题排序"])
         self.sort_by_combo.setToolTip("选择铃声排序方式")
         online_controls_layout.addWidget(QLabel("排序:"))
         online_controls_layout.addWidget(self.sort_by_combo)
-
-        self.online_sound_type_combo = QComboBox()
-        self.online_sound_type_combo.addItem("新消息通知", "notify")
-        self.online_sound_type_combo.addItem("通话来电铃声", "call_ring")
-        self.online_sound_type_combo.setToolTip("选择在线铃声类型")
-        online_controls_layout.addWidget(QLabel("类型:"))
-        online_controls_layout.addWidget(self.online_sound_type_combo)
         
         self.sort_order_combo = QComboBox()
         self.sort_order_combo.addItems(["降序", "升序"])
@@ -1188,13 +1188,15 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         mode_row.addWidget(self.detected_mode_label)
         dll_group_frame_layout.addLayout(mode_row)
 
+        self.local_type_tab_widget = QTabWidget()
+        self.local_type_tab_widget.addTab(QWidget(), "新消息通知")
+        self.local_type_tab_widget.addTab(QWidget(), "通话来电铃声")
+        self.local_type_tab_widget.setToolTip("微信4.x 按页面分别替换新消息通知和通话来电铃声；微信3.x 仅使用新消息通知页")
+        self.local_type_tab_widget.setFixedHeight(42)
+        dll_group_frame_layout.addWidget(self.local_type_tab_widget)
+
         target_row = QHBoxLayout()
-        target_row.addWidget(QLabel("替换目标:"))
-        self.sound_target_combo = QComboBox()
-        self.sound_target_combo.addItem("新消息通知", "notify")
-        self.sound_target_combo.addItem("通话来电铃声", "call_ring")
-        self.sound_target_combo.setToolTip("微信4.x 可选择替换新消息通知或通话来电铃声；微信3.x 仍按原提示音资源处理")
-        target_row.addWidget(self.sound_target_combo)
+        target_row.addWidget(QLabel("当前目标:"))
         target_row.addStretch(1)
         self.sound_target_status_label = QLabel("目标: 新消息通知")
         self.sound_target_status_label.setObjectName("meta")
@@ -1397,7 +1399,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.browse_new_wav_button.clicked.connect(self._browse_new_wav_file)
         self.new_wav_path_entry.textChanged.connect(self._new_wav_path_changed)
         self.play_new_wav_button.clicked.connect(self._play_new_wav)
-        self.sound_target_combo.currentIndexChanged.connect(self._sound_target_changed)
+        self.local_type_tab_widget.currentChanged.connect(self._sound_target_changed)
 
         # 主操作区域
         self.replace_button.clicked.connect(self._start_replace_thread)
@@ -1419,7 +1421,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.next_page_button.clicked.connect(lambda: self._fetch_online_ringtones(page=self.current_online_page + 1))
         self.sort_by_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
         self.sort_order_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
-        self.online_sound_type_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
+        self.online_type_tab_widget.currentChanged.connect(lambda: self._fetch_online_ringtones(page=1))
 
         # 在线铃声页初次显示时触发加载。
         # self.tab_widget.currentChanged.connect(self._on_tab_changed) # 上方已经连接过
@@ -1457,25 +1459,27 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
     # 如版本号出现在引导文案等位置，也应同步使用顶部版本号变量。
     def _update_button_states(self):
         dll_exists_and_valid = bool(self.dll_path and os.path.exists(self.dll_path) and self.dll_path.lower().endswith('.dll'))
+        is_weixin_4x = bool(self.dll_path and os.path.basename(self.dll_path).lower() == 'weixin.dll')
+        selected_target = self._get_selected_sound_target()
         resource_info_available = self.resource_info is not None  # 旧版微信资源文件，对应 3.x 资源
         selected_weixin_entry = self._get_selected_weixin_sound_entry()
         weixin_sound_available = selected_weixin_entry is not None  # 新版微信资源文件，对应 4.x 目标声音资源
         new_wav_exists = bool(self.new_wav_path and os.path.exists(self.new_wav_path) and self.new_wav_path.lower().endswith('.wav'))
         default_wav_exists = os.path.exists(resource_path("Default.wav"))
+        local_target_supported = is_weixin_4x or selected_target == "notify"
+        can_operate = dll_exists_and_valid and local_target_supported and ((resource_info_available and not is_weixin_4x) or (weixin_sound_available and is_weixin_4x))
 
-        self.replace_button.setEnabled(dll_exists_and_valid and (resource_info_available or weixin_sound_available) and new_wav_exists)
+        self.replace_button.setEnabled(can_operate and new_wav_exists)
         
         self.play_new_wav_button.setEnabled(new_wav_exists)
         
-        self.restore_default_button.setEnabled(dll_exists_and_valid and (resource_info_available or weixin_sound_available) and default_wav_exists)
+        self.restore_default_button.setEnabled(can_operate and default_wav_exists)
         self.default_wav_status_label.setText(f"Default.wav: {'✅ 存在' if default_wav_exists else '❌ 未找到'}")
         self._update_sound_target_status()
 
     def _get_selected_sound_target(self):
-        if hasattr(self, 'sound_target_combo'):
-            target = self.sound_target_combo.currentData()
-            if target:
-                return target
+        if hasattr(self, 'local_type_tab_widget'):
+            return "call_ring" if self.local_type_tab_widget.currentIndex() == 1 else "notify"
         return self.current_sound_target
 
     def _get_selected_weixin_sound_entry(self):
@@ -1493,12 +1497,15 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         target = self._get_selected_sound_target()
         info = WEIXIN_SOUND_TARGETS.get(target, WEIXIN_SOUND_TARGETS["notify"])
         entry = self._get_selected_weixin_sound_entry()
-        if entry:
+        is_weixin_4x = bool(self.dll_path and os.path.basename(self.dll_path).lower() == 'weixin.dll')
+        if not is_weixin_4x and target == "call_ring":
+            self.sound_target_status_label.setText("目标: 通话来电铃声 仅支持微信4.x")
+        elif entry:
             self.sound_target_status_label.setText(f"目标: {info['label']} 已定位 0x{entry.get('length', 0):08X}")
         else:
             self.sound_target_status_label.setText(f"目标: {info['label']} 未定位")
 
-    def _sound_target_changed(self):
+    def _sound_target_changed(self, *_args):
         self.current_sound_target = self._get_selected_sound_target()
         self._update_sound_target_status()
         self._update_button_states()
@@ -1642,6 +1649,10 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         else:
             selected_entry = None
             selected_label = "新消息通知"
+            if self._get_selected_sound_target() == "call_ring":
+                QMessageBox.warning(self, "错误", "旧版微信资源文件仅支持新消息通知，不支持通话来电铃声页面。")
+                self.log_signal.emit("error", "替换失败：旧版微信资源文件不支持通话来电铃声。")
+                return
             if not self.resource_info:
                 QMessageBox.warning(self, "错误", "原始资源信息尚未成功加载！\n请确保已正确选择资源文件文件，并等待其信息自动提取完成。")
                 self.log_signal.emit("error", "替换失败：缺少资源文件的资源信息。")
@@ -1704,6 +1715,10 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         else:
             selected_entry = None
             selected_label = "新消息通知"
+            if self._get_selected_sound_target() == "call_ring":
+                QMessageBox.warning(self, "资源信息缺失", "旧版微信资源文件仅支持新消息通知，不支持通话来电铃声页面。")
+                self.log_signal.emit("error", "恢复默认失败：旧版微信资源文件不支持通话来电铃声。")
+                return
             if not self.resource_info:
                 QMessageBox.warning(self, "资源信息缺失", "未能获取微信资源文件的内部资源信息。\n请确保选择正确且信息已自动提取。")
                 self.log_signal.emit("error", "恢复默认失败：缺少微信资源文件的资源信息。")
@@ -2073,9 +2088,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.status_bar.showMessage(f"'{original_title}' 已下载到临时位置", 5000)
         if temp_file_path and os.path.exists(temp_file_path):
             if hasattr(self, 'pending_apply_sound_target') and self.pending_apply_sound_target:
-                target_index = self.sound_target_combo.findData(self.pending_apply_sound_target)
-                if target_index >= 0:
-                    self.sound_target_combo.setCurrentIndex(target_index)
+                self.local_type_tab_widget.setCurrentIndex(1 if self.pending_apply_sound_target == "call_ring" else 0)
             reply = QMessageBox.question(self, "应用下载的铃声?",
                                          f"铃声 \"{original_title}\" 已成功下载。\n是否将其设置为当前要替换的新提示音文件?",
                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2088,7 +2101,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 title_msg = "设置成功"
                 info_msg = f'''铃声 "{original_title}" 已成功设置为替换文件。
 
-请在"本地替换"标签页点击【执行替换】按钮以应用此铃声。'''
+当前目标：{self._get_selected_sound_target_label()}
+请在对应页面点击【执行替换】按钮以应用此铃声。'''
                 QMessageBox.information(self, title_msg, info_msg)
             else:
                 self.log_signal.emit("info", f"用户选择不立即应用下载的铃声 '{original_title}'. 文件位于: {temp_file_path}")
@@ -2102,9 +2116,9 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         print(f"切换到标签 #{index}")
         self.log_signal.emit("info", f"切换到标签 #{index}")
         
-        # 如果切换到在线铃声标签(索引1)，自动加载数据
-        if index == 1:  # 在线铃声标签
-            print("切换到在线铃声标签，自动加载数据...")
+        # 切换到在线铃声总页时，按当前子页面自动加载数据。
+        if index == 1:
+            print("切换到在线铃声页面，自动加载数据...")
             self._refresh_button_clicked()  # 自动刷新
 
     def _fetch_online_ringtones(self, page=None):
@@ -2120,7 +2134,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
 
         sort_by_text = self.sort_by_combo.currentText()
         sort_order_text = self.sort_order_combo.currentText()
-        sound_type = self.online_sound_type_combo.currentData() if hasattr(self, 'online_sound_type_combo') else "notify"
+        sound_type = "call_ring" if hasattr(self, 'online_type_tab_widget') and self.online_type_tab_widget.currentIndex() == 1 else "notify"
         
         api_sort_by = self.current_sort_by_map.get(sort_by_text, "upload_date")
         api_sort_order = self.current_sort_order_map.get(sort_order_text, "desc")

@@ -649,14 +649,15 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
             QLabel {{
                 background-color: transparent; 
                 color: {text_color_dark}; 
-                padding: 2px;
+                padding: 0px;
             }}
             QLineEdit {{
                 background-color: {frosted_bg}; 
                 color: {text_color_dark};
                 border: {frosted_border}; 
                 border-radius: {button_radius}; 
-                padding: 5px 8px;
+                padding: 8px 10px;
+                min-height: 40px;
                 selection-background-color: {main_color_light}; 
                 selection-color: {text_color_dark};
             }}
@@ -668,7 +669,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 color: {text_color_light};
                 border: none;
                 border-radius: {button_radius}; 
-                padding: 6px 12px;
+                padding: 8px 14px;
+                min-height: 40px;
                 min-width: 80px;
                 font-weight: bold;
             }}
@@ -736,6 +738,18 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 font-size: 9pt; 
                 padding: 5px;
             }}
+            QComboBox {{
+                background-color: {frosted_bg};
+                color: {text_color_dark};
+                border: {frosted_border};
+                border-radius: {button_radius};
+                padding: 6px 10px;
+                min-height: 38px;
+            }}
+            QComboBox::drop-down {{
+                border: none;
+                width: 22px;
+            }}
             QStatusBar {{
                 background-color: {main_color}; 
                 color: {text_color_light};
@@ -770,38 +784,30 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                  border: none;
                  background-color: {border_color_soft}; 
             }}
-            QTabWidget::pane {{ /* 标签面板 */
-                border-top: 1px solid {border_color_soft};
+            QTabWidget::pane {{
+                border: none;
                 background-color: transparent;
-                margin-top: 6px;
-            }}
-            QTabWidget::tab-bar {{
-                alignment: center; /* 居中标签 */
+                margin-top: 10px;
             }}
             QTabBar::tab {{
-                background: {frosted_bg};
+                background: rgba(255, 255, 255, 0.72);
                 color: {text_color_dark};
-                border: {frosted_border};
-                border-bottom: 2px solid transparent;
-                border-top-left-radius: 12px;
-                border-top-right-radius: 12px;
+                border: 1px solid {border_color_soft};
+                border-radius: 12px;
                 min-width: 120px;
-                padding: 10px 18px;
-                margin-right: 8px;
+                min-height: 46px;
+                padding: 10px 22px;
+                margin-right: 10px;
                 font-weight: bold;
             }}
             QTabBar::tab:hover {{
-                background: {main_color_light};
-                color: {text_color_dark};
+                background: rgba(228, 243, 255, 0.96);
+                border-color: {main_color_light};
             }}
             QTabBar::tab:selected {{
                 background: {main_color};
                 color: {text_color_light};
-                border-color: {main_color_dark};
-                border-bottom: 2px solid {main_color_dark};
-            }}
-            QTabBar::tab:!selected {{
-                margin-top: 4px;
+                border-color: {main_color};
             }}
             
             /* 列表项样式 - 磨砂效果 */
@@ -817,7 +823,6 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 border: {frosted_border};
                 border-radius: {button_radius};
                 margin: 5px;
-                padding: 8px;
             }}
 
             /* 通用卡片容器 */
@@ -825,12 +830,11 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 background-color: {frosted_bg};
                 border: {frosted_border};
                 border-radius: {button_radius};
-                padding: 10px;
                 margin-bottom: 10px;
             }}
 
             QLabel#section_title {{
-                font-size: 11pt;
+                font-size: 12pt;
                 font-weight: bold;
                 color: {text_color_dark};
                 margin-bottom: 6px;
@@ -868,6 +872,34 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 border-radius: 10px;
                 padding: 8px 10px;
                 font-size: 9pt;
+            }}
+
+            QFrame#target_switcher {{
+                background-color: rgba(255, 255, 255, 0.44);
+                border: 1px solid rgba(15, 102, 213, 0.12);
+                border-radius: 14px;
+            }}
+
+            QPushButton#segment_button {{
+                background-color: rgba(255, 255, 255, 0.92);
+                color: {text_color_dark};
+                border: 1px solid rgba(15, 102, 213, 0.16);
+                border-radius: 12px;
+                min-height: 54px;
+                padding: 10px 14px;
+                text-align: center;
+            }}
+
+            QPushButton#segment_button:hover {{
+                background-color: rgba(228, 243, 255, 0.96);
+                color: {text_color_dark};
+                border: 1px solid rgba(15, 102, 213, 0.28);
+            }}
+
+            QPushButton#segment_button:checked {{
+                background-color: {main_color};
+                color: {text_color_light};
+                border: 1px solid {main_color};
             }}
             
             QFrame#ringtone_item_frame:hover {{
@@ -961,56 +993,36 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
 
         self.tab_widget = QTabWidget()
         self.tab_widget.setTabBarAutoHide(False)
-        # 使用自定义等宽标签栏
         try:
             self.tab_widget.setTabBar(self.MaterialTabBar())
         except Exception:
             pass
-        # 完全重做的扁平分段按钮风格 + 动态下划线指示器（无圆角、占满一行）
-        _main_color = "#0f66d5"
-        _main_color_light = "#80c0ea"
-        _main_color_dark = "#0f66d500"
-        _text_color_dark = "#00284d"
-        _text_color_light = "#FFFFFF"
-        _bg_soft = "#e5f1ff"
         self.tab_widget.setStyleSheet(
             """
-            QTabWidget::pane { border: none; }
+            QTabWidget::pane { border: none; margin-top: 10px; }
             QTabBar { qproperty-drawBase: 0; background: transparent; }
-            /* 基础：扁平、无圆角、上下留白，取消边框，用指示器表达选中 */
             QTabBar::tab {
-                background: transparent; color: %(text_dark)s;
-                padding: 12px 0; margin: 0; min-width: 0;
-                border: none; border-radius: 0; font-weight: 700; letter-spacing: 0.5px;
+                background: rgba(255, 255, 255, 0.72);
+                color: #00284d;
+                padding: 12px 0;
+                margin: 0 10px 0 0;
+                min-width: 0;
+                min-height: 46px;
+                border: 1px solid rgba(15, 102, 213, 0.12);
+                border-radius: 12px;
+                font-weight: 700;
             }
-            QTabBar::tab:hover { color: %(main)s; background: %(bg)s; }
-            QTabBar::tab:selected { color: %(text_light)s; background: %(main)s; }
-            """ % {
-                "bg": _bg_soft,
-                "text_dark": _text_color_dark,
-                "main": _main_color,
-                "text_light": _text_color_light,
-                "main_dark": _main_color_dark,
-            }
+            QTabBar::tab:hover { color: #0f66d5; background: rgba(228, 243, 255, 0.96); }
+            QTabBar::tab:selected { color: #FFFFFF; background: #0f66d5; border-color: #0f66d5; }
+            """
         )
-        # 让三个标签等宽（由自定义标签栏保证），并设置合适高度
         try:
             tab_bar = self.tab_widget.tabBar()
             tab_bar.setExpanding(True)
-            tab_bar.setFixedHeight(44)
+            tab_bar.setFixedHeight(52)
         except Exception:
             pass
-
-        # 创建滑动下划线指示器（标签栏子控件）
-        try:
-            self._tab_indicator = QFrame(self.tab_widget.tabBar())
-            self._tab_indicator.setObjectName("tab_indicator")
-            self._tab_indicator.setStyleSheet(f"background: {_main_color_dark}; border-radius: 1px;")
-            self._tab_indicator.setFixedHeight(3)
-            self._update_tab_indicator_geometry(self.tab_widget.currentIndex())
-            self.tab_widget.currentChanged.connect(self._move_tab_indicator)
-        except Exception:
-            self._tab_indicator = None
+        self._tab_indicator = None
 
         # 创建并添加标签页
         self.local_operations_tab = QWidget()
@@ -1027,9 +1039,6 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self._create_online_ringtones_tab_ui(self.online_ringtones_tab)
         self._create_about_tab_ui(self.about_tab)
 
-        # 启用切换动画（平移动画模拟滑动感）
-        self.tab_widget.currentChanged.connect(self._animate_tab_change)
-
         _main_window_layout.addWidget(self.tab_widget)
         
         _container_widget = QWidget()
@@ -1042,8 +1051,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
     # 在线铃声标签页界面创建方法
     def _create_online_ringtones_tab_ui(self, tab_widget_item):
         online_tab_layout = QVBoxLayout(tab_widget_item)
-        online_tab_layout.setContentsMargins(5, 5, 5, 5)
-        online_tab_layout.setSpacing(5)
+        online_tab_layout.setContentsMargins(14, 14, 14, 14)
+        online_tab_layout.setSpacing(12)
 
         self.online_page_header_frame = QFrame()
         self.online_page_header_frame.setObjectName("card")
@@ -1066,23 +1075,23 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.online_page_header_layout.addWidget(self.online_page_notice_label)
         online_tab_layout.addWidget(self.online_page_header_frame)
 
-        self.online_type_tab_widget = QTabWidget()
-        self.online_type_tab_widget.addTab(QWidget(), "新消息通知")
-        self.online_type_tab_widget.addTab(QWidget(), "通话来电铃声")
-        self.online_type_tab_widget.setToolTip("按铃声类型分别浏览在线资源")
-        self.online_type_tab_widget.setFixedHeight(42)
-        online_tab_layout.addWidget(self.online_type_tab_widget)
+        online_switcher_hint = QLabel("选择在线铃声页面")
+        online_switcher_hint.setObjectName("section_title")
+        online_tab_layout.addWidget(online_switcher_hint)
+        self.online_target_switcher = self._create_sound_target_switcher("online")
+        online_tab_layout.addWidget(self.online_target_switcher)
 
         online_controls_frame = QFrame()
         online_controls_frame.setObjectName("card")
         online_controls_frame_layout = QVBoxLayout(online_controls_frame)
-        online_controls_frame_layout.setContentsMargins(10, 10, 10, 10)
+        online_controls_frame_layout.setContentsMargins(14, 14, 14, 14)
         online_controls_frame_layout.setSpacing(8)
         online_controls_title = QLabel("筛选与刷新")
         online_controls_title.setObjectName("section_title")
         online_controls_frame_layout.addWidget(online_controls_title)
 
         online_controls_layout = QHBoxLayout()
+        online_controls_layout.setSpacing(10)
         self.sort_by_combo = QComboBox()
         self.sort_by_combo.addItems(["最新上传", "最多下载", "最多点赞", "标题排序"])
         self.sort_by_combo.setToolTip("选择铃声排序方式")
@@ -1106,8 +1115,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.online_list_scroll_area.setWidgetResizable(True)
         self.online_list_widget_container = QWidget()
         self.online_list_grid_layout = QGridLayout(self.online_list_widget_container)
-        self.online_list_grid_layout.setSpacing(12)
-        self.online_list_grid_layout.setContentsMargins(6,6,6,6)
+        self.online_list_grid_layout.setSpacing(16)
+        self.online_list_grid_layout.setContentsMargins(12, 12, 12, 12)
         self.online_list_grid_layout.setColumnStretch(0, 1)
         self.online_list_grid_layout.setColumnStretch(1, 1)
         self.online_list_scroll_area.setWidget(self.online_list_widget_container)
@@ -1243,11 +1252,64 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         except Exception:
             pass
 
+    def _create_sound_target_switcher(self, scope):
+        switcher_frame = QFrame()
+        switcher_frame.setObjectName("target_switcher")
+        switcher_layout = QHBoxLayout(switcher_frame)
+        switcher_layout.setContentsMargins(10, 10, 10, 10)
+        switcher_layout.setSpacing(12)
+
+        notify_button = QPushButton("新消息通知")
+        notify_button.setObjectName("segment_button")
+        notify_button.setCheckable(True)
+        notify_button.setAutoExclusive(True)
+        notify_button.setToolTip("切换到新消息通知页面")
+
+        call_button = QPushButton("通话来电铃声")
+        call_button.setObjectName("segment_button")
+        call_button.setCheckable(True)
+        call_button.setAutoExclusive(True)
+        call_button.setToolTip("切换到通话来电铃声页面")
+
+        switcher_layout.addWidget(notify_button, 1)
+        switcher_layout.addWidget(call_button, 1)
+
+        if scope == "local":
+            self.local_notify_button = notify_button
+            self.local_call_button = call_button
+            self.local_notify_button.setChecked(True)
+        else:
+            self.online_notify_button = notify_button
+            self.online_call_button = call_button
+            self.online_notify_button.setChecked(True)
+
+        return switcher_frame
+
+    def _get_online_selected_sound_target(self):
+        if hasattr(self, 'online_call_button') and self.online_call_button.isChecked():
+            return "call_ring"
+        return "notify"
+
+    def _set_sound_target_view(self, scope, target, trigger_fetch=True):
+        is_call = (target == "call_ring")
+        if scope == "local":
+            if hasattr(self, 'local_call_button') and hasattr(self, 'local_notify_button'):
+                self.local_call_button.setChecked(is_call)
+                self.local_notify_button.setChecked(not is_call)
+            self._sound_target_changed()
+        else:
+            if hasattr(self, 'online_call_button') and hasattr(self, 'online_notify_button'):
+                self.online_call_button.setChecked(is_call)
+                self.online_notify_button.setChecked(not is_call)
+            self._update_online_page_header()
+            if trigger_fetch:
+                self._fetch_online_ringtones(page=1)
+
     # 本地操作标签页界面创建方法
     def _create_local_operations_tab_ui(self, tab_widget_item):
         local_tab_layout = QVBoxLayout(tab_widget_item)
-        local_tab_layout.setContentsMargins(10, 10, 10, 10)
-        local_tab_layout.setSpacing(8)
+        local_tab_layout.setContentsMargins(14, 14, 14, 14)
+        local_tab_layout.setSpacing(12)
 
         self.local_page_header_frame = QFrame()
         self.local_page_header_frame.setObjectName("card")
@@ -1274,8 +1336,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         dll_group_frame = QFrame()
         dll_group_frame.setObjectName("card")
         dll_group_frame_layout = QVBoxLayout(dll_group_frame)
-        dll_group_frame_layout.setContentsMargins(10,10,10,10)
-        dll_group_frame_layout.setSpacing(8)
+        dll_group_frame_layout.setContentsMargins(14, 14, 14, 14)
+        dll_group_frame_layout.setSpacing(10)
         dll_group_label = QLabel("1. 选择或拖入 微信资源 文件")
         dll_group_label.setObjectName("section_title")
         dll_group_frame_layout.addWidget(dll_group_label)
@@ -1307,12 +1369,11 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         mode_row.addWidget(self.detected_mode_label)
         dll_group_frame_layout.addLayout(mode_row)
 
-        self.local_type_tab_widget = QTabWidget()
-        self.local_type_tab_widget.addTab(QWidget(), "新消息通知")
-        self.local_type_tab_widget.addTab(QWidget(), "通话来电铃声")
-        self.local_type_tab_widget.setToolTip("微信4.x 按页面分别替换新消息通知和通话来电铃声；微信3.x 仅使用新消息通知页")
-        self.local_type_tab_widget.setFixedHeight(42)
-        dll_group_frame_layout.addWidget(self.local_type_tab_widget)
+        switcher_hint_label = QLabel("选择本地替换页面")
+        switcher_hint_label.setObjectName("section_title")
+        dll_group_frame_layout.addWidget(switcher_hint_label)
+        self.local_target_switcher = self._create_sound_target_switcher("local")
+        dll_group_frame_layout.addWidget(self.local_target_switcher)
 
         target_row = QHBoxLayout()
         target_row.addWidget(QLabel("当前目标:"))
@@ -1331,8 +1392,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         new_wav_frame = QFrame()
         new_wav_frame.setObjectName("card")
         new_wav_frame_layout = QVBoxLayout(new_wav_frame)
-        new_wav_frame_layout.setContentsMargins(10,10,10,10)
-        new_wav_frame_layout.setSpacing(8)
+        new_wav_frame_layout.setContentsMargins(14, 14, 14, 14)
+        new_wav_frame_layout.setSpacing(10)
         new_wav_group_label = QLabel("2. 选择新的提示音文件 (.wav)")
         new_wav_group_label.setObjectName("section_title")
         new_wav_frame_layout.addWidget(new_wav_group_label)
@@ -1370,7 +1431,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         action_buttons_layout = QHBoxLayout()
         self.replace_button = QPushButton("🔁 执行替换")
         self.replace_button.setObjectName("replace_button")
-        self.replace_button.setFixedHeight(32)
+        self.replace_button.setFixedHeight(42)
         action_buttons_layout.addStretch(1)
         action_buttons_layout.addWidget(self.replace_button)
         # 进度条
@@ -1387,15 +1448,15 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         log_frame = QFrame()
         log_frame.setObjectName("card")
         log_frame_layout = QVBoxLayout(log_frame)
-        log_frame_layout.setContentsMargins(10,10,10,10)
-        log_frame_layout.setSpacing(6)
+        log_frame_layout.setContentsMargins(14, 14, 14, 14)
+        log_frame_layout.setSpacing(8)
         log_label = QLabel("操作日志")
         log_label.setObjectName("section_title")
         log_frame_layout.addWidget(log_label)
         self.log_text_edit = QTextEdit()
         self.log_text_edit.setReadOnly(True)
         self.log_text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.log_text_edit.setFixedHeight(120)
+        self.log_text_edit.setFixedHeight(150)
         log_frame_layout.addWidget(self.log_text_edit)
         log_group_layout.addWidget(log_frame)
         local_tab_layout.addLayout(log_group_layout)
@@ -1532,7 +1593,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.browse_new_wav_button.clicked.connect(self._browse_new_wav_file)
         self.new_wav_path_entry.textChanged.connect(self._new_wav_path_changed)
         self.play_new_wav_button.clicked.connect(self._play_new_wav)
-        self.local_type_tab_widget.currentChanged.connect(self._sound_target_changed)
+        self.local_notify_button.clicked.connect(lambda: self._set_sound_target_view("local", "notify", trigger_fetch=False))
+        self.local_call_button.clicked.connect(lambda: self._set_sound_target_view("local", "call_ring", trigger_fetch=False))
 
         # 主操作区域
         self.replace_button.clicked.connect(self._start_replace_thread)
@@ -1554,8 +1616,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.next_page_button.clicked.connect(lambda: self._fetch_online_ringtones(page=self.current_online_page + 1))
         self.sort_by_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
         self.sort_order_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
-        self.online_type_tab_widget.currentChanged.connect(lambda: self._fetch_online_ringtones(page=1))
-        self.online_type_tab_widget.currentChanged.connect(self._update_online_page_header)
+        self.online_notify_button.clicked.connect(lambda: self._set_sound_target_view("online", "notify", trigger_fetch=True))
+        self.online_call_button.clicked.connect(lambda: self._set_sound_target_view("online", "call_ring", trigger_fetch=True))
 
         # 在线铃声页初次显示时触发加载。
         # self.tab_widget.currentChanged.connect(self._on_tab_changed) # 上方已经连接过
@@ -1614,8 +1676,10 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self._update_sound_target_status()
 
     def _get_selected_sound_target(self):
-        if hasattr(self, 'local_type_tab_widget'):
-            return "call_ring" if self.local_type_tab_widget.currentIndex() == 1 else "notify"
+        if hasattr(self, 'local_call_button') and self.local_call_button.isChecked():
+            return "call_ring"
+        if hasattr(self, 'local_notify_button') and self.local_notify_button.isChecked():
+            return "notify"
         return self.current_sound_target
 
     def _get_selected_weixin_sound_entry(self):
@@ -1664,7 +1728,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
     def _update_online_page_header(self, *_args):
         if not hasattr(self, 'online_page_title_label'):
             return
-        if hasattr(self, 'online_type_tab_widget') and self.online_type_tab_widget.currentIndex() == 1:
+        if self._get_online_selected_sound_target() == "call_ring":
             self.online_page_title_label.setText("在线铃声 · 通话来电铃声")
             self.online_page_caption_label.setText("来电铃声在线页面")
             self.online_page_desc_label.setText("浏览、试听、下载用于微信 4.x 通话来电铃声的在线资源，下载应用后会自动切换到对应本地页面。")
@@ -2277,7 +2341,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.status_bar.showMessage(f"'{original_title}' 已下载到临时位置", 5000)
         if temp_file_path and os.path.exists(temp_file_path):
             if hasattr(self, 'pending_apply_sound_target') and self.pending_apply_sound_target:
-                self.local_type_tab_widget.setCurrentIndex(1 if self.pending_apply_sound_target == "call_ring" else 0)
+                self._set_sound_target_view("local", self.pending_apply_sound_target, trigger_fetch=False)
             reply = QMessageBox.question(self, "应用下载的铃声?",
                                          f"铃声 \"{original_title}\" 已成功下载。\n是否将其设置为当前要替换的新提示音文件?",
                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2318,7 +2382,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
 
         sort_by_text = self.sort_by_combo.currentText()
         sort_order_text = self.sort_order_combo.currentText()
-        sound_type = "call_ring" if hasattr(self, 'online_type_tab_widget') and self.online_type_tab_widget.currentIndex() == 1 else "notify"
+        sound_type = self._get_online_selected_sound_target()
         
         api_sort_by = self.current_sort_by_map.get(sort_by_text, "upload_date")
         api_sort_order = self.current_sort_order_map.get(sort_order_text, "desc")

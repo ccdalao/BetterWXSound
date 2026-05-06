@@ -23,7 +23,7 @@
     --radius-sm: 10px;
     --radius-md: 18px;
     --radius-lg: 28px;
-    --container-width: 1120px;
+    --container-width: 1280px;
 }
 
 *,
@@ -388,13 +388,15 @@ h6 {
     align-items: center;
     gap: 1rem;
     width: 100%;
+    min-width: 0;
 }
 
 .navbar-brand {
-    font-size: 1.1rem;
+    font-size: 1rem;
     font-weight: 700;
     color: var(--text);
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .navbar-toggler {
@@ -434,27 +436,49 @@ h6 {
 .navbar-collapse {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    justify-content: space-between;
+    gap: 0.75rem;
     width: 100%;
+    min-width: 0;
 }
 
 .navbar-nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+    flex-wrap: nowrap;
+    gap: 0.2rem;
     list-style: none;
     padding: 0;
     margin: 0;
+    min-width: 0;
 }
 
 .nav-link {
     display: inline-flex;
     align-items: center;
     min-height: 40px;
-    padding: 0.45rem 0.9rem;
+    padding: 0.4rem 0.72rem;
     border-radius: 999px;
     color: var(--muted);
+    font-size: 0.95rem;
+    white-space: nowrap;
     transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.navbar .d-flex {
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.navbar-text {
+    white-space: nowrap;
+    font-size: 0.95rem;
+}
+
+.navbar .btn.btn-sm {
+    min-height: 38px;
+    padding: 0.55rem 0.9rem;
 }
 
 .nav-link:hover,
@@ -1016,6 +1040,7 @@ audio {
 
     .navbar-nav {
         flex-direction: column;
+        flex-wrap: nowrap;
     }
 
     .d-flex {
@@ -1035,6 +1060,10 @@ audio {
 @media (min-width: 992px) {
     .mb-lg-0 {
         margin-bottom: 0;
+    }
+
+    .navbar {
+        padding: 0.9rem 1.1rem;
     }
 }
 

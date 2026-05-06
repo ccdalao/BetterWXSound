@@ -1,7 +1,0 @@
-<br />
-<b>Warning</b>:  require_once(/www/wwwroot/blog.ercer.cn/WTT/api/db_config.php): Failed to open stream: No such file or directory in <b>/www/wwwroot/blog.ercer.cn/WTT/api/download_ringtone.php</b> on line <b>2</b><br />
-<br />
-<b>Fatal error</b>:  Uncaught Error: Failed opening required '/www/wwwroot/blog.ercer.cn/WTT/api/db_config.php' (include_path='.:') in /www/wwwroot/blog.ercer.cn/WTT/api/download_ringtone.php:2
-Stack trace:
-#0 {main}
-  thrown in <b>/www/wwwroot/blog.ercer.cn/WTT/api/download_ringtone.php</b> on line <b>2</b><br />

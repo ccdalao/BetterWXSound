@@ -50,10 +50,36 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLineEdit, QLabel, QTextEdit, QFileDialog, QMessageBox,
     QStyleFactory, QStatusBar, QSizePolicy, QFrame, QTabWidget,
-    QListWidget, QListWidgetItem, QScrollArea, QGridLayout, QComboBox, QSpacerItem, QProgressBar, QTabBar
+    QListWidget, QListWidgetItem, QScrollArea, QGridLayout, QComboBox, QSpacerItem, QProgressBar, QTabBar,
+    QStackedWidget, QButtonGroup
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize, QPropertyAnimation, QEasingCurve, QRect, QPoint, QTimer
 from PyQt6.QtGui import QFont, QPalette, QColor, QIcon, QMouseEvent, QPixmap # 用于显示程序图标和界面Logo
+
+try:
+    from qfluentwidgets import (
+        setTheme,
+        Theme,
+        PushButton as FluentPushButton,
+        PrimaryPushButton as FluentPrimaryPushButton,
+        LineEdit as FluentLineEdit,
+        ComboBox as FluentComboBox,
+        CardWidget,
+        BodyLabel,
+        SubtitleLabel,
+    )
+    QFLUENT_AVAILABLE = True
+except Exception:
+    QFLUENT_AVAILABLE = False
+    setTheme = None
+    Theme = None
+    FluentPushButton = QPushButton
+    FluentPrimaryPushButton = QPushButton
+    FluentLineEdit = QLineEdit
+    FluentComboBox = QComboBox
+    CardWidget = QFrame
+    BodyLabel = QLabel
+    SubtitleLabel = QLabel
 
 # =============================================================================
 # =============================================================================
@@ -70,7 +96,7 @@ CONFIG_FILE = "config.ini"
 FIRST_RUN_SECTION = "TutorialPyQt"
 FIRST_RUN_KEY = "first_run_completed_pyqt"
 LIKED_RINGTONES_SECTION = "LikedRingtones"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 
 ONLINE_RINGTONES_LIST_API_URL = "http://blog.ercer.cn/WTT/api/list_ringtones.php"
 ONLINE_RINGTONE_LIKE_API_URL = "http://blog.ercer.cn/WTT/api/like_ringtone.php"
@@ -80,15 +106,22 @@ WEIXIN_SOUND_TARGETS = {
     "notify": {
         "index": 1,
         "length": 0x0001678C,
+        "known_length": 0x0001678C,
         "name": "Notify",
         "label": "新消息通知",
     },
     "call_ring": {
         "index": 3,
         "length": 0x000857AE,
+        "known_length": 0x000857AE,
         "name": "Call Ring",
         "label": "通话来电铃声",
     },
+}
+
+WEIXIN_SOUND_INDEX_MAP = {
+    info["index"]: target_key
+    for target_key, info in WEIXIN_SOUND_TARGETS.items()
 }
 
 # ======================
@@ -556,6 +589,95 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.runtime_status_timer.timeout.connect(self._refresh_runtime_status_indicators)
         self.runtime_status_timer.start()
         self._refresh_runtime_status_indicators()
+
+    # -------------------------------------------------------------------------
+    # Fluent 渐进迁移区域
+    # -------------------------------------------------------------------------
+    def _create_fluent_card(self):
+        try:
+            card = CardWidget()
+        except Exception:
+            card = QFrame()
+            card.setObjectName("card")
+        return card
+
+    def _create_nav_button(self, text):
+        button = QPushButton(text)
+        button.setCheckable(True)
+        button.setMinimumHeight(44)
+        button.setStyleSheet(
+            """
+            QPushButton {
+                text-align: left;
+                padding: 10px 14px;
+                border-radius: 12px;
+                background-color: rgba(255,255,255,0.65);
+                color: #14324a;
+                border: 1px solid rgba(15, 102, 213, 0.10);
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: rgba(228,243,255,0.96);
+            }
+            QPushButton:checked {
+                background-color: #0f66d5;
+                color: white;
+                border: 1px solid #0f66d5;
+            }
+            """
+        )
+        return button
+
+    def _get_online_selected_sound_target(self):
+        if hasattr(self, 'online_call_button') and self.online_call_button.isChecked():
+            return "call_ring"
+        return "notify"
+
+    def _set_sound_target_view(self, scope, target, trigger_fetch=True):
+        is_call = (target == "call_ring")
+        if scope == "local":
+            if hasattr(self, 'local_call_button') and hasattr(self, 'local_notify_button'):
+                self.local_call_button.setChecked(is_call)
+                self.local_notify_button.setChecked(not is_call)
+            self._sound_target_changed()
+        else:
+            if hasattr(self, 'online_call_button') and hasattr(self, 'online_notify_button'):
+                self.online_call_button.setChecked(is_call)
+                self.online_notify_button.setChecked(not is_call)
+            self._update_online_page_header()
+            if trigger_fetch:
+                self._fetch_online_ringtones(page=1)
+
+    def _create_sound_target_switcher(self, scope):
+        switcher_frame = QFrame()
+        switcher_frame.setObjectName("target_switcher")
+        switcher_layout = QHBoxLayout(switcher_frame)
+        switcher_layout.setContentsMargins(10, 10, 10, 10)
+        switcher_layout.setSpacing(12)
+
+        notify_button = QPushButton("新消息通知")
+        notify_button.setObjectName("segment_button")
+        notify_button.setCheckable(True)
+        notify_button.setAutoExclusive(True)
+
+        call_button = QPushButton("通话来电铃声")
+        call_button.setObjectName("segment_button")
+        call_button.setCheckable(True)
+        call_button.setAutoExclusive(True)
+
+        switcher_layout.addWidget(notify_button, 1)
+        switcher_layout.addWidget(call_button, 1)
+
+        if scope == "local":
+            self.local_notify_button = notify_button
+            self.local_call_button = call_button
+            self.local_notify_button.setChecked(True)
+        else:
+            self.online_notify_button = notify_button
+            self.online_call_button = call_button
+            self.online_notify_button.setChecked(True)
+
+        return switcher_frame
 
     # -------------------------------------------------------------------------
     # 界面主题与全局样式
@@ -1251,59 +1373,6 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
             self._tab_indicator_anim = anim
         except Exception:
             pass
-
-    def _create_sound_target_switcher(self, scope):
-        switcher_frame = QFrame()
-        switcher_frame.setObjectName("target_switcher")
-        switcher_layout = QHBoxLayout(switcher_frame)
-        switcher_layout.setContentsMargins(10, 10, 10, 10)
-        switcher_layout.setSpacing(12)
-
-        notify_button = QPushButton("新消息通知")
-        notify_button.setObjectName("segment_button")
-        notify_button.setCheckable(True)
-        notify_button.setAutoExclusive(True)
-        notify_button.setToolTip("切换到新消息通知页面")
-
-        call_button = QPushButton("通话来电铃声")
-        call_button.setObjectName("segment_button")
-        call_button.setCheckable(True)
-        call_button.setAutoExclusive(True)
-        call_button.setToolTip("切换到通话来电铃声页面")
-
-        switcher_layout.addWidget(notify_button, 1)
-        switcher_layout.addWidget(call_button, 1)
-
-        if scope == "local":
-            self.local_notify_button = notify_button
-            self.local_call_button = call_button
-            self.local_notify_button.setChecked(True)
-        else:
-            self.online_notify_button = notify_button
-            self.online_call_button = call_button
-            self.online_notify_button.setChecked(True)
-
-        return switcher_frame
-
-    def _get_online_selected_sound_target(self):
-        if hasattr(self, 'online_call_button') and self.online_call_button.isChecked():
-            return "call_ring"
-        return "notify"
-
-    def _set_sound_target_view(self, scope, target, trigger_fetch=True):
-        is_call = (target == "call_ring")
-        if scope == "local":
-            if hasattr(self, 'local_call_button') and hasattr(self, 'local_notify_button'):
-                self.local_call_button.setChecked(is_call)
-                self.local_notify_button.setChecked(not is_call)
-            self._sound_target_changed()
-        else:
-            if hasattr(self, 'online_call_button') and hasattr(self, 'online_notify_button'):
-                self.online_call_button.setChecked(is_call)
-                self.online_notify_button.setChecked(not is_call)
-            self._update_online_page_header()
-            if trigger_fetch:
-                self._fetch_online_ringtones(page=1)
 
     # 本地操作标签页界面创建方法
     def _create_local_operations_tab_ui(self, tab_widget_item):
@@ -2734,7 +2803,7 @@ class WeixinScanThread(BaseWorkerThread):
             # 按音频文件头查找所有候选资源。
             pattern = re.compile(b"RIFF....WAVEfmt", re.DOTALL)
             matches = [m.start() for m in pattern.finditer(data)]
-            # 与 BetterWX 保持一致：按 Sound 序号和长度识别各个内置声音。
+            # 与 BetterWX 保持一致：按 Sound 序号识别内置声音；长度使用当前 DLL 实际值。
             sound_names = {
                 (0, 0x000110D0): "Lock",
                 (1, 0x0001678C): "Notify",
@@ -2750,20 +2819,24 @@ class WeixinScanThread(BaseWorkerThread):
                     self.log_signal.emit("warning", f"Sound {i} 长度异常: 0x{length:08X}")
                     continue
 
-                sound_name = sound_names.get((i, length), "")
+                target_key = WEIXIN_SOUND_INDEX_MAP.get(i)
+                target_info = WEIXIN_SOUND_TARGETS.get(target_key) if target_key else None
+                sound_name = target_info["name"] if target_info else sound_names.get((i, length), "")
                 if sound_name:
                     self.log_signal.emit("info", f"Sound {i} 0x{length:08X} = {sound_name}")
 
-                for target_key, target_info in WEIXIN_SOUND_TARGETS.items():
-                    if (i, length) == (target_info["index"], target_info["length"]):
-                        sound_entries[target_key] = {
-                            "index": i,
-                            "length": length,
-                            "data_offset": idx,
-                            "name": target_info["name"],
-                            "label": target_info["label"],
-                        }
-                        break
+                if target_info:
+                    known_length = target_info.get("known_length", target_info.get("length"))
+                    if known_length and length != known_length:
+                        self.log_signal.emit("warning", f"{target_info['label']} 实际长度 0x{length:08X} 与已知值 0x{known_length:08X} 不同，将按实际长度处理。")
+                    sound_entries[target_key] = {
+                        "index": i,
+                        "length": length,
+                        "known_length": known_length,
+                        "data_offset": idx,
+                        "name": target_info["name"],
+                        "label": target_info["label"],
+                    }
         except Exception as e:
             self.log_signal.emit("error", f"新版微信资源文件 扫描错误: {e}")
         self.scan_finished.emit(sound_entries)

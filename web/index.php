@@ -20,39 +20,60 @@ $ringtones_count_result = $ringtones_count_stmt->get_result();
 $ringtones_count = $ringtones_count_result->fetch_assoc()['count'];
 $ringtones_count_stmt->close();
 
-// 获取最受欢迎的铃声（下载量最高的前3个）
-$popular_ringtones_stmt = $mysqli->prepare("
-    SELECT r.id, r.title, r.sound_type, r.download_count, r.like_count, u.username
-    FROM ringtones r
-    JOIN users u ON r.user_id = u.id
-    WHERE r.approved = 1
-    ORDER BY r.download_count DESC
-    LIMIT 3
-");
-$popular_ringtones_stmt->execute();
-$popular_ringtones_result = $popular_ringtones_stmt->get_result();
-$popular_ringtones = [];
-while ($row = $popular_ringtones_result->fetch_assoc()) {
-    $popular_ringtones[] = $row;
+function fetch_ringtones_by_type($mysqli, $sound_type, $order_sql, $limit = 3) {
+    $sql = "
+        SELECT r.id, r.title, r.sound_type, r.download_count, r.like_count, r.upload_date, u.username
+        FROM ringtones r
+        JOIN users u ON r.user_id = u.id
+        WHERE r.approved = 1 AND r.sound_type = ?
+        ORDER BY $order_sql
+        LIMIT ?
+    ";
+    $stmt = $mysqli->prepare($sql);
+    if (!$stmt) {
+        return [];
+    }
+    $stmt->bind_param("si", $sound_type, $limit);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $items = [];
+    while ($row = $result->fetch_assoc()) {
+        $items[] = $row;
+    }
+    $stmt->close();
+    return $items;
 }
-$popular_ringtones_stmt->close();
 
-// 获取最新的铃声（最近上传的前3个）
-$latest_ringtones_stmt = $mysqli->prepare("
-    SELECT r.id, r.title, r.sound_type, r.upload_date, u.username
-    FROM ringtones r
-    JOIN users u ON r.user_id = u.id
-    WHERE r.approved = 1
-    ORDER BY r.upload_date DESC
-    LIMIT 3
-");
-$latest_ringtones_stmt->execute();
-$latest_ringtones_result = $latest_ringtones_stmt->get_result();
-$latest_ringtones = [];
-while ($row = $latest_ringtones_result->fetch_assoc()) {
-    $latest_ringtones[] = $row;
+function render_home_ringtone_items($items, $mode = 'popular') {
+    if (empty($items)) {
+        echo '<div class="home-empty-state">当前还没有可展示的铃声。</div>';
+        return;
+    }
+
+    $total = count($items);
+    foreach ($items as $index => $ringtone) {
+        $is_last = ($index === $total - 1);
+        echo '<div class="home-ringtone-item' . ($is_last ? '' : ' with-divider') . '">';
+        echo '<h5 class="card-title">' . htmlspecialchars($ringtone['title']) . '</h5>';
+        echo '<p class="card-text text-muted mb-2">上传者: ' . htmlspecialchars($ringtone['username']) . '</p>';
+
+        if ($mode === 'latest') {
+            echo '<small class="text-muted"><i class="bi bi-calendar"></i> ' . date('Y-m-d', strtotime($ringtone['upload_date'])) . '</small>';
+        } else {
+            echo '<div class="d-flex justify-content-between">';
+            echo '<span class="badge bg-info"><i class="bi bi-download"></i> ' . intval($ringtone['download_count']) . '</span>';
+            echo '<span class="badge bg-danger"><i class="bi bi-heart-fill"></i> ' . intval($ringtone['like_count']) . '</span>';
+            echo '</div>';
+        }
+
+        echo '</div>';
+    }
 }
-$latest_ringtones_stmt->close();
+
+$popular_notify_ringtones = fetch_ringtones_by_type($mysqli, 'notify', 'r.download_count DESC, r.upload_date DESC');
+$popular_call_ringtones = fetch_ringtones_by_type($mysqli, 'call_ring', 'r.download_count DESC, r.upload_date DESC');
+$latest_notify_ringtones = fetch_ringtones_by_type($mysqli, 'notify', 'r.upload_date DESC');
+$latest_call_ringtones = fetch_ringtones_by_type($mysqli, 'call_ring', 'r.upload_date DESC');
 ?>
 <!DOCTYPE html>
 <html lang="zh">
@@ -104,6 +125,47 @@ $latest_ringtones_stmt->close();
             margin-bottom: 1rem;
             box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
         }
+        .type-section {
+            margin-bottom: 2rem;
+        }
+        .type-section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+        }
+        .type-section-title {
+            margin: 0;
+        }
+        .type-section-desc {
+            margin: 0.35rem 0 0;
+            color: #607d8b;
+        }
+        .type-card {
+            border-radius: 18px;
+            overflow: hidden;
+        }
+        .type-card .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+        .home-ringtone-item {
+            padding: 0.15rem 0;
+        }
+        .home-ringtone-item.with-divider {
+            border-bottom: 1px solid #e7efef;
+            margin-bottom: 0.9rem;
+            padding-bottom: 0.9rem;
+        }
+        .home-empty-state {
+            padding: 1rem 0;
+            color: #78909c;
+            text-align: center;
+        }
         @media (max-width: 767px) {
             .hero-tag {
                 font-size: 0.95rem;
@@ -146,13 +208,13 @@ $latest_ringtones_stmt->close();
                 </div>
                 <div class="col-md-4">
                     <div class="hero-metric">
-                        <div class="stat-value"><?php echo count($popular_ringtones); ?></div>
+                        <div class="stat-value"><?php echo count($popular_notify_ringtones) + count($popular_call_ringtones); ?></div>
                         <div class="stat-label">热门推荐精选</div>
                     </div>
                 </div>
                 <div class="col-md-4">
                     <div class="hero-metric">
-                        <div class="stat-value"><?php echo count($latest_ringtones); ?></div>
+                        <div class="stat-value"><?php echo count($latest_notify_ringtones) + count($latest_call_ringtones); ?></div>
                         <div class="stat-label">最新上传展示</div>
                     </div>
                 </div>
@@ -197,31 +259,80 @@ $latest_ringtones_stmt->close();
             </div>
         </div>
         
-        <!-- 人气铃声 -->
-        <h2 class="section-title">最受欢迎的铃声</h2>
-        <div class="row mb-5">
-            <?php foreach ($popular_ringtones as $ringtone): ?>
-            <div class="col-md-4 mb-4">
-                <div class="card h-100">
-                    <div class="card-body">
-                        <h5 class="card-title"><?php echo htmlspecialchars($ringtone['title']); ?></h5>
-                        <p class="card-text text-primary"><?php echo ($ringtone['sound_type'] ?? 'notify') === 'call_ring' ? '通话来电铃声' : '新消息通知'; ?></p>
-                        <p class="card-text text-muted">上传者: <?php echo htmlspecialchars($ringtone['username']); ?></p>
-                        <div class="d-flex justify-content-between">
-                            <span class="badge bg-info">
-                                <i class="bi bi-download"></i> <?php echo $ringtone['download_count']; ?>
-                            </span>
-                            <span class="badge bg-danger">
-                                <i class="bi bi-heart-fill"></i> <?php echo $ringtone['like_count']; ?>
-                            </span>
+        <div class="type-section">
+            <div class="type-section-header">
+                <div>
+                    <h2 class="type-section-title">通知铃声专区</h2>
+                    <p class="type-section-desc">首页单独展示新消息通知资源，不再与来电铃声混排。</p>
+                </div>
+                <a href="notify_ringtones.php" class="btn btn-outline-primary">
+                    <i class="bi bi-bell"></i> 进入通知铃声库
+                </a>
+            </div>
+            <div class="row mb-5">
+                <div class="col-md-6 mb-4">
+                    <div class="card type-card h-100">
+                        <div class="card-header bg-light">
+                            <h4 class="mb-0">热门通知铃声</h4>
+                            <span class="badge bg-primary">TOP</span>
+                        </div>
+                        <div class="card-body">
+                            <?php render_home_ringtone_items($popular_notify_ringtones, 'popular'); ?>
+                            <a href="notify_ringtones.php?sort_by=download_count&sort_order=desc" class="btn btn-sm btn-outline-primary w-100">查看通知热门榜</a>
                         </div>
                     </div>
-                    <div class="card-footer">
-                        <a href="ringtones.php?id=<?php echo $ringtone['id']; ?>" class="btn btn-sm btn-outline-primary w-100">查看详情</a>
+                </div>
+                <div class="col-md-6 mb-4">
+                    <div class="card type-card h-100">
+                        <div class="card-header bg-light">
+                            <h4 class="mb-0">最新通知铃声</h4>
+                            <span class="badge bg-success">NEW</span>
+                        </div>
+                        <div class="card-body">
+                            <?php render_home_ringtone_items($latest_notify_ringtones, 'latest'); ?>
+                            <a href="notify_ringtones.php?sort_by=upload_date&sort_order=desc" class="btn btn-sm btn-outline-primary w-100">查看通知最新上传</a>
+                        </div>
                     </div>
                 </div>
             </div>
-            <?php endforeach; ?>
+        </div>
+
+        <div class="type-section">
+            <div class="type-section-header">
+                <div>
+                    <h2 class="type-section-title">来电铃声专区</h2>
+                    <p class="type-section-desc">首页单独展示通话来电铃声资源，和通知铃声完全分组。</p>
+                </div>
+                <a href="call_ringtones.php" class="btn btn-outline-primary">
+                    <i class="bi bi-telephone"></i> 进入来电铃声库
+                </a>
+            </div>
+            <div class="row mb-5">
+                <div class="col-md-6 mb-4">
+                    <div class="card type-card h-100">
+                        <div class="card-header bg-light">
+                            <h4 class="mb-0">热门来电铃声</h4>
+                            <span class="badge bg-primary">TOP</span>
+                        </div>
+                        <div class="card-body">
+                            <?php render_home_ringtone_items($popular_call_ringtones, 'popular'); ?>
+                            <a href="call_ringtones.php?sort_by=download_count&sort_order=desc" class="btn btn-sm btn-outline-primary w-100">查看来电热门榜</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6 mb-4">
+                    <div class="card type-card h-100">
+                        <div class="card-header bg-light">
+                            <h4 class="mb-0">最新来电铃声</h4>
+                            <span class="badge bg-success">NEW</span>
+                        </div>
+                        <div class="card-body">
+                            <?php render_home_ringtone_items($latest_call_ringtones, 'latest'); ?>
+                            <a href="call_ringtones.php?sort_by=upload_date&sort_order=desc" class="btn btn-sm btn-outline-primary w-100">查看来电最新上传</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
         
         <!-- 使用说明 -->
@@ -257,30 +368,6 @@ $latest_ringtones_stmt->close();
                     </div>
                 </div>
             </div>
-        </div>
-        
-        <!-- 最新铃声 -->
-        <h2 class="section-title">最新上传</h2>
-        <div class="row mb-5">
-            <?php foreach ($latest_ringtones as $ringtone): ?>
-            <div class="col-md-4 mb-4">
-                <div class="card h-100">
-                    <div class="card-body">
-                        <h5 class="card-title"><?php echo htmlspecialchars($ringtone['title']); ?></h5>
-                        <p class="card-text text-primary"><?php echo ($ringtone['sound_type'] ?? 'notify') === 'call_ring' ? '通话来电铃声' : '新消息通知'; ?></p>
-                        <p class="card-text text-muted">上传者: <?php echo htmlspecialchars($ringtone['username']); ?></p>
-                        <p class="card-text">
-                            <small class="text-muted">
-                                <i class="bi bi-calendar"></i> <?php echo date('Y-m-d', strtotime($ringtone['upload_date'])); ?>
-                            </small>
-                        </p>
-                    </div>
-                    <div class="card-footer">
-                        <a href="ringtones.php?id=<?php echo $ringtone['id']; ?>" class="btn btn-sm btn-outline-primary w-100">查看详情</a>
-                    </div>
-                </div>
-            </div>
-            <?php endforeach; ?>
         </div>
         
         <!-- 行动召唤 -->

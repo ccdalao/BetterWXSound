@@ -52,7 +52,7 @@ from PyQt6.QtWidgets import (
     QStyleFactory, QStatusBar, QSizePolicy, QFrame, QTabWidget,
     QListWidget, QListWidgetItem, QScrollArea, QGridLayout, QComboBox, QSpacerItem, QProgressBar, QTabBar
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize, QPropertyAnimation, QEasingCurve, QRect, QPoint
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize, QPropertyAnimation, QEasingCurve, QRect, QPoint, QTimer
 from PyQt6.QtGui import QFont, QPalette, QColor, QIcon, QMouseEvent, QPixmap # 用于显示程序图标和界面Logo
 
 # =============================================================================
@@ -393,6 +393,47 @@ def check_wechat_running(app_instance=None):
             QMessageBox.warning(app_instance, "进程检查超时", 
                                 "检查微信进程是否运行的操作超时。\n为确保安全，请手动关闭微信后再继续操作，或忽略此警告自行承担风险。")
         return False # 警告后允许继续操作
+
+def is_admin_quiet():
+    """静默检查当前进程是否管理员权限运行。"""
+    if platform.system() != "Windows":
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+def is_wechat_running_quiet():
+    """静默检查微信进程是否正在运行。"""
+    if platform.system() != "Windows":
+        return False
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+        process = subprocess.Popen(
+            ['tasklist', '/FI', 'IMAGENAME eq WeChat.exe'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            startupinfo=startupinfo
+        )
+        stdout, _stderr = process.communicate(timeout=3)
+        return process.returncode == 0 and 'WeChat.exe' in stdout
+    except Exception:
+        return False
+
+def is_file_occupied_quiet(file_path):
+    """尽量以可写方式打开文件，失败则认为文件可能被占用。"""
+    if not file_path or not os.path.exists(file_path):
+        return False
+    try:
+        with open(file_path, "rb+"):
+            return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
     except FileNotFoundError: # 进程列表命令可能不存在于某些精简系统
         _log("无法执行tasklist命令来检查微信进程。请确保tasklist在系统路径中。", "error")
         if app_instance:
@@ -484,6 +525,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.weixin_sound_entries = {}
         self.current_sound_target = "notify"
         self.pending_apply_sound_target = None
+        self.online_ringtone_cache = {}
+        self.last_online_fetch_key = None
         self.config = configparser.ConfigParser()
         
         self.log_signal.connect(self._handle_log_message) 
@@ -507,6 +550,12 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         # 尝试自动检测微信资源文件路径
         if not self.dll_path_entry.text(): # 仅在路径为空时自动检测
             self._auto_detect_dll_path()
+
+        self.runtime_status_timer = QTimer(self)
+        self.runtime_status_timer.setInterval(2500)
+        self.runtime_status_timer.timeout.connect(self._refresh_runtime_status_indicators)
+        self.runtime_status_timer.start()
+        self._refresh_runtime_status_indicators()
 
     # -------------------------------------------------------------------------
     # 界面主题与全局样式
@@ -805,6 +854,21 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 color: #00838F;
                 font-size: 9pt;
             }}
+
+            QLabel#page_caption {{
+                color: {main_color_dark};
+                font-size: 14pt;
+                font-weight: bold;
+            }}
+
+            QLabel#page_notice {{
+                color: {text_color_dark};
+                background-color: rgba(255, 255, 255, 0.55);
+                border: 1px solid rgba(0, 150, 136, 0.18);
+                border-radius: 10px;
+                padding: 8px 10px;
+                font-size: 9pt;
+            }}
             
             QFrame#ringtone_item_frame:hover {{
                 background-color: rgba(220, 255, 255, 220);
@@ -981,12 +1045,42 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         online_tab_layout.setContentsMargins(5, 5, 5, 5)
         online_tab_layout.setSpacing(5)
 
+        self.online_page_header_frame = QFrame()
+        self.online_page_header_frame.setObjectName("card")
+        self.online_page_header_layout = QVBoxLayout(self.online_page_header_frame)
+        self.online_page_header_layout.setContentsMargins(12, 10, 12, 10)
+        self.online_page_header_layout.setSpacing(4)
+        self.online_page_title_label = QLabel("在线铃声 · 新消息通知")
+        self.online_page_title_label.setObjectName("section_title")
+        self.online_page_caption_label = QLabel("通知铃声在线页面")
+        self.online_page_caption_label.setObjectName("page_caption")
+        self.online_page_desc_label = QLabel("浏览、试听、下载用于微信提示音的新消息通知资源。")
+        self.online_page_desc_label.setObjectName("meta")
+        self.online_page_desc_label.setWordWrap(True)
+        self.online_page_notice_label = QLabel("本页只展示新消息通知资源。下载应用后会自动切换到本地替换页的对应页面。")
+        self.online_page_notice_label.setObjectName("page_notice")
+        self.online_page_notice_label.setWordWrap(True)
+        self.online_page_header_layout.addWidget(self.online_page_title_label)
+        self.online_page_header_layout.addWidget(self.online_page_caption_label)
+        self.online_page_header_layout.addWidget(self.online_page_desc_label)
+        self.online_page_header_layout.addWidget(self.online_page_notice_label)
+        online_tab_layout.addWidget(self.online_page_header_frame)
+
         self.online_type_tab_widget = QTabWidget()
         self.online_type_tab_widget.addTab(QWidget(), "新消息通知")
         self.online_type_tab_widget.addTab(QWidget(), "通话来电铃声")
         self.online_type_tab_widget.setToolTip("按铃声类型分别浏览在线资源")
         self.online_type_tab_widget.setFixedHeight(42)
         online_tab_layout.addWidget(self.online_type_tab_widget)
+
+        online_controls_frame = QFrame()
+        online_controls_frame.setObjectName("card")
+        online_controls_frame_layout = QVBoxLayout(online_controls_frame)
+        online_controls_frame_layout.setContentsMargins(10, 10, 10, 10)
+        online_controls_frame_layout.setSpacing(8)
+        online_controls_title = QLabel("筛选与刷新")
+        online_controls_title.setObjectName("section_title")
+        online_controls_frame_layout.addWidget(online_controls_title)
 
         online_controls_layout = QHBoxLayout()
         self.sort_by_combo = QComboBox()
@@ -1005,7 +1099,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.refresh_online_button = QPushButton("🔄 刷新")
         self.refresh_online_button.setToolTip("刷新在线铃声列表")
         online_controls_layout.addWidget(self.refresh_online_button)
-        online_tab_layout.addLayout(online_controls_layout)
+        online_controls_frame_layout.addLayout(online_controls_layout)
+        online_tab_layout.addWidget(online_controls_frame)
 
         self.online_list_scroll_area = QScrollArea()
         self.online_list_scroll_area.setWidgetResizable(True)
@@ -1013,6 +1108,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.online_list_grid_layout = QGridLayout(self.online_list_widget_container)
         self.online_list_grid_layout.setSpacing(12)
         self.online_list_grid_layout.setContentsMargins(6,6,6,6)
+        self.online_list_grid_layout.setColumnStretch(0, 1)
+        self.online_list_grid_layout.setColumnStretch(1, 1)
         self.online_list_scroll_area.setWidget(self.online_list_widget_container)
         online_tab_layout.addWidget(self.online_list_scroll_area)
 
@@ -1152,6 +1249,27 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         local_tab_layout.setContentsMargins(10, 10, 10, 10)
         local_tab_layout.setSpacing(8)
 
+        self.local_page_header_frame = QFrame()
+        self.local_page_header_frame.setObjectName("card")
+        self.local_page_header_layout = QVBoxLayout(self.local_page_header_frame)
+        self.local_page_header_layout.setContentsMargins(12, 10, 12, 10)
+        self.local_page_header_layout.setSpacing(4)
+        self.local_page_title_label = QLabel("本地替换 · 新消息通知")
+        self.local_page_title_label.setObjectName("section_title")
+        self.local_page_caption_label = QLabel("通知铃声替换页面")
+        self.local_page_caption_label.setObjectName("page_caption")
+        self.local_page_desc_label = QLabel("选择微信资源文件与新的 WAV 音频，替换微信的新消息通知声音。")
+        self.local_page_desc_label.setObjectName("meta")
+        self.local_page_desc_label.setWordWrap(True)
+        self.local_page_notice_label = QLabel("本页只处理新消息通知。微信 4.x 下长度不一致时只提示，不修改任何用户音频内容。")
+        self.local_page_notice_label.setObjectName("page_notice")
+        self.local_page_notice_label.setWordWrap(True)
+        self.local_page_header_layout.addWidget(self.local_page_title_label)
+        self.local_page_header_layout.addWidget(self.local_page_caption_label)
+        self.local_page_header_layout.addWidget(self.local_page_desc_label)
+        self.local_page_header_layout.addWidget(self.local_page_notice_label)
+        local_tab_layout.addWidget(self.local_page_header_frame)
+
         dll_group_layout = QVBoxLayout()
         dll_group_frame = QFrame()
         dll_group_frame.setObjectName("card")
@@ -1285,9 +1403,23 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         local_tab_layout.addStretch(1)
 
         bottom_bar_layout = QHBoxLayout()
+        left_bottom_layout = QVBoxLayout()
+        left_bottom_layout.setSpacing(4)
         self.default_wav_status_label = QLabel("Default.wav: 未检测")
         self.default_wav_status_label.setToolTip("显示当前目录下 Default.wav 文件的状态")
-        bottom_bar_layout.addWidget(self.default_wav_status_label)
+        left_bottom_layout.addWidget(self.default_wav_status_label)
+
+        runtime_status_layout = QHBoxLayout()
+        runtime_status_layout.setSpacing(8)
+        self.wechat_runtime_label = QLabel("● 微信检测中")
+        self.file_lock_runtime_label = QLabel("● 文件检测中")
+        self.admin_runtime_label = QLabel("● 权限检测中")
+        runtime_status_layout.addWidget(self.wechat_runtime_label)
+        runtime_status_layout.addWidget(self.file_lock_runtime_label)
+        runtime_status_layout.addWidget(self.admin_runtime_label)
+        runtime_status_layout.addStretch(1)
+        left_bottom_layout.addLayout(runtime_status_layout)
+        bottom_bar_layout.addLayout(left_bottom_layout)
         bottom_bar_layout.addStretch(1)
 
         self.restore_default_button = QPushButton("🎵 恢复默认")
@@ -1423,12 +1555,15 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.sort_by_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
         self.sort_order_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
         self.online_type_tab_widget.currentChanged.connect(lambda: self._fetch_online_ringtones(page=1))
+        self.online_type_tab_widget.currentChanged.connect(self._update_online_page_header)
 
         # 在线铃声页初次显示时触发加载。
         # self.tab_widget.currentChanged.connect(self._on_tab_changed) # 上方已经连接过
         if self.tab_widget.currentIndex() == 1: # 如果在线铃声页已经处于激活状态
             self._fetch_online_ringtones()
         # 其他情况由标签页切换逻辑负责触发加载。
+        self._update_local_page_header()
+        self._update_online_page_header()
 
     def _show_about_dialog(self):
         about_text = (
@@ -1508,8 +1643,60 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
 
     def _sound_target_changed(self, *_args):
         self.current_sound_target = self._get_selected_sound_target()
+        self._update_local_page_header()
         self._update_sound_target_status()
         self._update_button_states()
+
+    def _update_local_page_header(self, *_args):
+        if not hasattr(self, 'local_page_title_label'):
+            return
+        if self._get_selected_sound_target() == "call_ring":
+            self.local_page_title_label.setText("本地替换 · 通话来电铃声")
+            self.local_page_caption_label.setText("来电铃声替换页面")
+            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信 4.x 的通话来电铃声。长度不一致时只提示，不改写音频内容。")
+            self.local_page_notice_label.setText("本页只处理通话来电铃声。当前规则与 BetterWX 的 Sound 3 定位逻辑一致；长度不一致时直接停止。")
+        else:
+            self.local_page_title_label.setText("本地替换 · 新消息通知")
+            self.local_page_caption_label.setText("通知铃声替换页面")
+            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信的新消息通知声音。微信 4.x 下长度不一致时只提示，不改写音频内容。")
+            self.local_page_notice_label.setText("本页只处理新消息通知。微信 3.x 与 4.x 都可进入此页；微信 4.x 下不会改写任何用户音频内容。")
+
+    def _update_online_page_header(self, *_args):
+        if not hasattr(self, 'online_page_title_label'):
+            return
+        if hasattr(self, 'online_type_tab_widget') and self.online_type_tab_widget.currentIndex() == 1:
+            self.online_page_title_label.setText("在线铃声 · 通话来电铃声")
+            self.online_page_caption_label.setText("来电铃声在线页面")
+            self.online_page_desc_label.setText("浏览、试听、下载用于微信 4.x 通话来电铃声的在线资源，下载应用后会自动切换到对应本地页面。")
+            self.online_page_notice_label.setText("本页只显示通话来电铃声资源。下载后会自动切换到本地替换页的“通话来电铃声”页面。")
+        else:
+            self.online_page_title_label.setText("在线铃声 · 新消息通知")
+            self.online_page_caption_label.setText("通知铃声在线页面")
+            self.online_page_desc_label.setText("浏览、试听、下载用于微信新消息通知的在线资源，下载应用后会自动切换到对应本地页面。")
+            self.online_page_notice_label.setText("本页只显示新消息通知资源。下载后会自动切换到本地替换页的“新消息通知”页面。")
+
+    def _set_runtime_badge(self, label_widget, is_ok, ok_text, bad_text, unknown=False, unknown_text=None):
+        if unknown:
+            label_widget.setText(f"● {unknown_text or bad_text}")
+            label_widget.setStyleSheet("color: #E65100; background-color: rgba(255, 243, 224, 0.95); border: 1px solid rgba(230, 81, 0, 0.18); border-radius: 10px; padding: 3px 8px; font-weight: bold;")
+        elif is_ok:
+            label_widget.setText(f"● {ok_text}")
+            label_widget.setStyleSheet("color: #2E7D32; background-color: rgba(232, 245, 233, 0.96); border: 1px solid rgba(46, 125, 50, 0.18); border-radius: 10px; padding: 3px 8px; font-weight: bold;")
+        else:
+            label_widget.setText(f"● {bad_text}")
+            label_widget.setStyleSheet("color: #C62828; background-color: rgba(255, 235, 238, 0.96); border: 1px solid rgba(198, 40, 40, 0.18); border-radius: 10px; padding: 3px 8px; font-weight: bold;")
+
+    def _refresh_runtime_status_indicators(self):
+        if not hasattr(self, 'wechat_runtime_label'):
+            return
+        wechat_running = is_wechat_running_quiet()
+        is_admin_now = is_admin_quiet()
+        dll_exists = bool(self.dll_path and os.path.exists(self.dll_path))
+        file_occupied = is_file_occupied_quiet(self.dll_path) if dll_exists else False
+
+        self._set_runtime_badge(self.wechat_runtime_label, not wechat_running, "微信已关", "微信运行中")
+        self._set_runtime_badge(self.file_lock_runtime_label, not file_occupied, "文件空闲", "文件占用", unknown=not dll_exists, unknown_text="未选文件")
+        self._set_runtime_badge(self.admin_runtime_label, is_admin_now, "管理员", "非管理员")
 
 
     def _dll_path_changed(self, text):
@@ -2124,11 +2311,6 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
             self._refresh_button_clicked()  # 自动刷新
 
     def _fetch_online_ringtones(self, page=None):
-        self.status_bar.showMessage("正在获取在线铃声列表...")
-        self.refresh_online_button.setEnabled(False)
-        self.prev_page_button.setEnabled(False)
-        self.next_page_button.setEnabled(False)
-
         if page is None:
             page = self.current_online_page
         else:
@@ -2140,6 +2322,19 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         
         api_sort_by = self.current_sort_by_map.get(sort_by_text, "upload_date")
         api_sort_order = self.current_sort_order_map.get(sort_order_text, "desc")
+        cache_key = (sound_type, page, api_sort_by, api_sort_order)
+        self.last_online_fetch_key = cache_key
+
+        cached_payload = self.online_ringtone_cache.get(cache_key)
+        if cached_payload:
+            self.status_bar.showMessage("已加载缓存的在线铃声列表。", 2000)
+            self.online_ringtones_fetched_signal.emit(cached_payload[0], cached_payload[1])
+            return
+
+        self.status_bar.showMessage("正在获取在线铃声列表...")
+        self.refresh_online_button.setEnabled(False)
+        self.prev_page_button.setEnabled(False)
+        self.next_page_button.setEnabled(False)
 
         self.online_fetch_worker = OnlineRingtoneFetchThread(page, api_sort_by, api_sort_order, sound_type, parent_app=self)
         self.online_fetch_worker.fetch_finished.connect(self.online_ringtones_fetched_signal.emit)
@@ -2161,6 +2356,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
 
 
     def _on_online_ringtones_fetched(self, ringtones, pagination_info):
+        if self.last_online_fetch_key and not pagination_info.get('error'):
+            self.online_ringtone_cache[self.last_online_fetch_key] = (ringtones, pagination_info.copy())
         self._clear_online_list_layout() # 清理上一轮列表项
 
         if not ringtones and pagination_info.get('error'):
@@ -2229,6 +2426,8 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                     like_button.setStyleSheet("font-size: 10pt; background-color: #E0F7FA;")
 
                 item_layout = QVBoxLayout()
+                item_layout.setContentsMargins(12, 10, 12, 10)
+                item_layout.setSpacing(6)
                 item_layout.addWidget(title_label)
                 item_layout.addWidget(sound_type_label)
                 item_layout.addWidget(meta_label)
@@ -2248,6 +2447,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
                 item_frame.setFrameShadow(QFrame.Shadow.Raised)
                 item_frame.setLayout(item_layout)
                 item_frame.setMinimumHeight(140) # 稍微增加高度
+                item_frame.setMaximumHeight(220)
                 item_frame.setObjectName("ringtone_item_frame") # 为样式选择器设置标识
 
                 # 两列布局

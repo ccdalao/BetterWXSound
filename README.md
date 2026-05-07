@@ -17,6 +17,14 @@
 
 > 操作前请关闭微信，并以管理员权限运行程序。
 
+## 运行截图
+
+<div align="center">
+
+![BetterWXSound 运行截图](http://blog.ercer.cn/WTT/sidebar/img/1130E077F8A087BD3869771F3BF33F24.png)
+
+</div>
+
 ## 功能亮点
 
 | 模块 | 能力 |
@@ -128,4 +136,5 @@ dist/BetterWXSound/
 
 ## 致谢
 
-本项目参考 BetterWX 的微信内置 WAV 扫描与替换思路，并在桌面端补充了更完整的 UI、默认备份、在线铃声和状态检测能力。
+- 微信 4.x：感谢 BetterWX 提供的内置 WAV 扫描与替换思路。
+- 微信 3.x：感谢 Resource Hacker 的资源替换思路，自定义声音可转换为 WAV 格式并命名为 `118.wav`，定位 `WeChatResource.dll` 前建议先备份原文件。

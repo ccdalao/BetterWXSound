@@ -1299,7 +1299,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         本地替换页面和在线铃声页面均已分为“新消息通知”和“通话来电铃声”两个子页面。
         注意：操作前请关闭微信，并以管理员权限运行。
         注意：音频必须为 WAV 格式，采样率 44100
-        注意：微信4.X 下不会改写用户音频内容；长度不一致时会直接提示并停止替换。
+        注意：微信4.X 按 BetterWX 逻辑写入；长度不一致时写入内容会截断或补零，源文件不会被修改。
         用户交流群：1012659079
         用户交流群：1012659079
         用户交流群：1012659079
@@ -1392,7 +1392,7 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         self.local_page_desc_label = QLabel("选择微信资源文件与新的 WAV 音频，替换微信的新消息通知声音。")
         self.local_page_desc_label.setObjectName("meta")
         self.local_page_desc_label.setWordWrap(True)
-        self.local_page_notice_label = QLabel("本页只处理新消息通知。微信 4.x 下长度不一致时只提示，不修改任何用户音频内容。")
+        self.local_page_notice_label = QLabel("本页只处理新消息通知。微信 4.x 下长度不一致时按 BetterWX 逻辑截断或补零写入，源文件不会被修改。")
         self.local_page_notice_label.setObjectName("page_notice")
         self.local_page_notice_label.setWordWrap(True)
         self.local_page_header_layout.addWidget(self.local_page_title_label)
@@ -1786,13 +1786,13 @@ class WeChatSoundEditorPyQtApp(QMainWindow):
         if self._get_selected_sound_target() == "call_ring":
             self.local_page_title_label.setText("本地替换 · 通话来电铃声")
             self.local_page_caption_label.setText("来电铃声替换页面")
-            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信 4.x 的通话来电铃声。长度不一致时只提示，不改写音频内容。")
-            self.local_page_notice_label.setText("本页只处理通话来电铃声。当前规则与 BetterWX 的 Sound 3 定位逻辑一致；长度不一致时直接停止。")
+            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信 4.x 的通话来电铃声。长度不一致时按 BetterWX 逻辑截断或补零写入。")
+            self.local_page_notice_label.setText("本页只处理通话来电铃声。当前规则与 BetterWX 的 Sound 3 定位逻辑一致；源 WAV 文件不会被修改。")
         else:
             self.local_page_title_label.setText("本地替换 · 新消息通知")
             self.local_page_caption_label.setText("通知铃声替换页面")
-            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信的新消息通知声音。微信 4.x 下长度不一致时只提示，不改写音频内容。")
-            self.local_page_notice_label.setText("本页只处理新消息通知。微信 3.x 与 4.x 都可进入此页；微信 4.x 下不会改写任何用户音频内容。")
+            self.local_page_desc_label.setText("选择微信资源文件与新的 WAV 音频，替换微信的新消息通知声音。微信 4.x 下长度不一致时按 BetterWX 逻辑截断或补零写入。")
+            self.local_page_notice_label.setText("本页只处理新消息通知。微信 3.x 与 4.x 都可进入此页；源 WAV 文件不会被修改。")
 
     def _update_online_page_header(self, *_args):
         if not hasattr(self, 'online_page_title_label'):
@@ -2786,8 +2786,8 @@ class ReplaceThread(BaseWorkerThread):
 # ======================
 # ====================== 新版微信内嵌音频扫描与替换线程区域 ======================
 # ======================
-# 该区域按音频文件头、Sound 序号和已知长度定位新版微信内置声音。
-# 替换时只在长度完全一致时写入，避免截断、补零或改写用户音频内容。
+# 该区域按音频文件头和 Sound 序号定位新版微信内置声音。
+# 替换时按当前 DLL 实际长度写入；过长截断、过短补零，源 WAV 文件不会被修改。
 class WeixinScanThread(BaseWorkerThread):
     scan_finished = pyqtSignal(object)  # 发送目标声音条目字典
 
@@ -2886,13 +2886,12 @@ class WeixinReplaceThread(BaseWorkerThread):
                     self.log_signal.emit("warning", f"WAV包含 {len(skipped):X} 字节额外元数据，将保留原样，不做移除。")
 
             if len(wav_data) > wav_length:
-                self.log_signal.emit("error", f"{self.sound_label} WAV文件过长: 0x{len(wav_data):X} > 0x{wav_length:X}。为避免修改音频内容，已停止替换。")
-                self.replace_finished.emit(False)
-                return
+                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过长: 0x{len(wav_data):X} > 0x{wav_length:X}，将按 BetterWX 逻辑截断写入。")
+                wav_data = wav_data[:wav_length]
             elif len(wav_data) < wav_length:
-                self.log_signal.emit("error", f"{self.sound_label} WAV文件过短: 0x{len(wav_data):X} < 0x{wav_length:X}。为避免补零修改音频内容，已停止替换。")
-                self.replace_finished.emit(False)
-                return
+                pad_count = wav_length - len(wav_data)
+                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过短: 0x{len(wav_data):X} < 0x{wav_length:X}，将按 BetterWX 逻辑补 0x{pad_count:X} 字节写入。")
+                wav_data += b"\x00" * pad_count
 
             # 创建备份
             bak = self.dll_path + ".bak"

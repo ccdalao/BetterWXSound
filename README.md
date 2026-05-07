@@ -1,6 +1,6 @@
 <div align="center">
 
-![WeChat Sound Changer](assets/readme-banner.svg)
+![BetterWXSound](assets/readme-banner.svg)
 
 <br/>
 
@@ -13,7 +13,7 @@
 
 ## 项目简介
 
-`WeChatSoundChanger` 是一个 Windows 桌面工具，用于替换电脑微信内置提示音。新版客户端使用 `PyQt6 + qfluentwidgets` 重构，保留原有业务逻辑，并增加微信 4.x 通话来电铃声支持。
+`BetterWXSound`，中文名“电脑微信提示音修改工具”，是一个 Windows 桌面工具，用于替换电脑微信内置提示音。新版客户端使用 `PyQt6 + qfluentwidgets` 重构，保留原有业务逻辑，并增加微信 4.x 通话来电铃声支持。
 
 > 操作前请关闭微信，并以管理员权限运行程序。
 
@@ -90,7 +90,7 @@ python311 -m PyInstaller `
   --onedir `
   --windowed `
   --noupx `
-  --name WeChatSoundChanger `
+  --name BetterWXSound `
   --icon ".\logo.ico" `
   --contents-directory "_internal" `
   --add-data ".\Default.wav;." `
@@ -109,8 +109,8 @@ python311 -m PyInstaller `
 发布目录建议：
 
 ```text
-dist/WeChatSoundChanger/
-├─ WeChatSoundChanger.exe
+dist/BetterWXSound/
+├─ BetterWXSound.exe
 ├─ config.ini
 ├─ cache/
 ├─ temp_downloads/
@@ -121,7 +121,7 @@ dist/WeChatSoundChanger/
 ## 注意事项
 
 - 请完全退出微信后再替换。
-- 推荐右键 `WeChatSoundChanger.exe`，选择“以管理员身份运行”。
+- 推荐右键 `BetterWXSound.exe`，选择“以管理员身份运行”。
 - 微信 3.x 不支持通话来电铃声替换。
 - 在线铃声接口依赖 `blog.ercer.cn` 域名解析和服务器可用性。
 - 本工具为免费软件，请勿倒卖。

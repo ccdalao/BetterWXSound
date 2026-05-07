@@ -23,7 +23,7 @@
   <path d="M106 130 C106 116 117 105 131 105H142C151 105 158 112 158 121V139C158 148 151 155 142 155H131C117 155 106 144 106 130Z" fill="white"/>
   <path d="M165 114C176 124 176 136 165 146" stroke="white" stroke-width="8" stroke-linecap="round"/>
   <path d="M181 99C202 119 202 141 181 161" stroke="white" stroke-width="8" stroke-linecap="round" opacity="0.72"/>
-  <text x="214" y="106" fill="white" font-size="38" font-family="Segoe UI, Microsoft YaHei, Arial" font-weight="700">WeChat Sound Changer</text>
-  <text x="214" y="148" fill="white" fill-opacity="0.9" font-size="20" font-family="Segoe UI, Microsoft YaHei, Arial">微信提示音修改工具 · PyQt6 Fluent UI</text>
+  <text x="214" y="106" fill="white" font-size="38" font-family="Segoe UI, Microsoft YaHei, Arial" font-weight="700">BetterWXSound</text>
+  <text x="214" y="148" fill="white" fill-opacity="0.9" font-size="20" font-family="Segoe UI, Microsoft YaHei, Arial">电脑微信提示音修改工具 · PyQt6 Fluent UI</text>
   <text x="214" y="184" fill="white" fill-opacity="0.76" font-size="15" font-family="Segoe UI, Microsoft YaHei, Arial">支持新消息通知与微信 4.x 通话来电铃声替换，兼容 BetterWX 的 WAV 定位逻辑</text>
 </svg>

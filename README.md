@@ -1,34 +1,6 @@
 <div align="center">
 
-<svg width="920" height="260" viewBox="0 0 920 260" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="920" y2="260" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#0F6CBD"/>
-      <stop offset="0.48" stop-color="#5B5FC7"/>
-      <stop offset="1" stop-color="#107C10"/>
-    </linearGradient>
-    <linearGradient id="shine" x1="0" y1="0" x2="920" y2="0" gradientUnits="userSpaceOnUse">
-      <stop stop-color="white" stop-opacity="0"/>
-      <stop offset="0.5" stop-color="white" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="white" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#001423" flood-opacity="0.28"/>
-    </filter>
-  </defs>
-  <rect width="920" height="260" rx="28" fill="url(#bg)"/>
-  <path d="M-20 210 C180 110 260 310 460 170 C640 45 720 140 950 55" stroke="url(#shine)" stroke-width="44" stroke-linecap="round"/>
-  <g filter="url(#shadow)">
-    <rect x="54" y="48" width="812" height="164" rx="22" fill="white" fill-opacity="0.12" stroke="white" stroke-opacity="0.25"/>
-  </g>
-  <circle cx="128" cy="130" r="48" fill="white" fill-opacity="0.16"/>
-  <path d="M106 130 C106 116 117 105 131 105 H142 C151 105 158 112 158 121 V139 C158 148 151 155 142 155 H131 C117 155 106 144 106 130Z" fill="white"/>
-  <path d="M165 114 C176 124 176 136 165 146" stroke="white" stroke-width="8" stroke-linecap="round"/>
-  <path d="M181 99 C202 119 202 141 181 161" stroke="white" stroke-width="8" stroke-linecap="round" opacity="0.72"/>
-  <text x="214" y="106" fill="white" font-size="38" font-family="Segoe UI, Microsoft YaHei, Arial" font-weight="700">WeChat Sound Changer</text>
-  <text x="214" y="148" fill="white" fill-opacity="0.9" font-size="20" font-family="Segoe UI, Microsoft YaHei, Arial">微信提示音修改工具 · PyQt6 Fluent UI</text>
-  <text x="214" y="184" fill="white" fill-opacity="0.76" font-size="15" font-family="Segoe UI, Microsoft YaHei, Arial">支持新消息通知与微信 4.x 通话来电铃声替换，兼容 BetterWX 的 WAV 定位逻辑</text>
-</svg>
+![WeChat Sound Changer](assets/readme-banner.svg)
 
 <br/>
 
@@ -157,4 +129,3 @@ dist/WeChatSoundChanger/
 ## 致谢
 
 本项目参考 BetterWX 的微信内置 WAV 扫描与替换思路，并在桌面端补充了更完整的 UI、默认备份、在线铃声和状态检测能力。
-

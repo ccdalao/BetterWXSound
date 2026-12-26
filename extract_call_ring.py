@@ -11,6 +11,22 @@ KNOWN_CALL_RING_LENGTH = 0x000857AE
 WAV_PATTERN = re.compile(b"RIFF....WAVEfmt", re.DOTALL)
 
 
+def is_valid_wav(data: bytes) -> bool:
+    """RIFF/WAVE 头 + 含合法 fmt 块即视为有效；fmt 前允许有 bext / JUNK / LIST 等元数据块。"""
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return False
+    pos = 12
+    while pos + 8 <= len(data):
+        chunk_id = data[pos:pos + 4]
+        chunk_size = int.from_bytes(data[pos + 4:pos + 8], "little")
+        if chunk_id == b"fmt " and chunk_size >= 16:
+            return True
+        if chunk_id == b"data":
+            return False
+        pos = pos + 8 + chunk_size + (chunk_size & 1)
+    return False
+
+
 def main():
     if not DLL_PATH.exists():
         print(f"未找到 {DLL_PATH.resolve()}")
@@ -34,7 +50,7 @@ def main():
                 print(f"提示：当前 Sound 3 长度为 0x{length:08X}，不是常见值 0x{KNOWN_CALL_RING_LENGTH:08X}，将按当前 DLL 实际长度提取。")
 
             wav_data = data[offset:offset + length]
-            if not (len(wav_data) >= 16 and wav_data[:4] == b"RIFF" and wav_data[8:15] == b"WAVEfmt"):
+            if not is_valid_wav(wav_data):
                 print("Sound 3 命中，但内容不是有效 WAV。")
                 return 2
 

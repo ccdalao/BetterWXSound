@@ -1,7 +1,9 @@
 import os
 import sys
+import array
 import ctypes
 from ctypes import wintypes
+import hashlib
 import shutil
 import threading
 import configparser
@@ -127,16 +129,246 @@ WEIXIN_SOUND_INDEX_MAP = {
 # ======================
 # ====================== 打包资源路径处理 ======================
 # ======================
+def get_app_dir():
+    """返回程序所在目录：打包后为 exe 所在目录，源码运行为脚本所在目录。
+
+    统一用它定位 config.ini、cache、default_sounds、temp_downloads，
+    避免从其他工作目录启动时把这些文件写到别处。
+    """
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
 def resource_path(relative_path):
     """获取资源文件的绝对路径，兼容PyInstaller打包后的环境"""
     try:
         # 打包环境会创建临时文件夹，并将路径存储在运行时变量中。
         base_path = sys._MEIPASS
     except Exception:
-        # 如果不是打包环境，使用脚本所在目录
-        base_path = os.path.abspath(".")
+        # 如果不是打包环境，使用脚本所在目录（不受启动时工作目录影响）
+        base_path = get_app_dir()
     
     return os.path.join(base_path, relative_path)
+
+
+# ======================
+# ====================== WAV 解析与规范化区域 ======================
+# ======================
+# 旧版微信（4.0/4.1）解码提示音时参数是写死的：44100Hz、16 位、双声道 PCM，音频数据从 0x2C 开始，
+# 采样率不对会导致播放速度异常，fmt 与 data 之间多出元数据块会被当成音频数据播放（爆音）；
+# 新版微信虽然按 WAV 头解析，但写入前统一规范成标准 44 字节头的 44100Hz / 16 位 / 双声道 PCM，对新旧版本都兼容。
+# fmt 块前带有 bext / JUNK / LIST 等元数据块的文件同样是合法 WAV，不能当成坏文件拒绝。
+WECHAT_WAV_SAMPLE_RATE = 44100
+WECHAT_WAV_CHANNELS = 2
+WECHAT_WAV_BITS = 16
+
+
+def parse_wav_info(wav_data):
+    """解析 RIFF/WAVE 的 chunk 结构，返回格式信息字典。
+
+    fmt 块前允许出现 bext、JUNK、LIST 等合法元数据块，不能假设 fmt 一定紧跟在 WAVE 之后。
+    """
+    info = {
+        "ok": False,
+        "error": "",
+        "audio_format": 0,
+        "channels": 0,
+        "sample_rate": 0,
+        "bits_per_sample": 0,
+        "block_align": 0,
+        "data_offset": None,
+        "data_size": None,
+        "extra_bytes": 0,
+    }
+    if len(wav_data) < 12 or wav_data[:4] != b"RIFF" or wav_data[8:12] != b"WAVE":
+        info["error"] = "缺少 RIFF/WAVE 文件头"
+        return info
+
+    pos = 12
+    fmt_found = False
+    while pos + 8 <= len(wav_data):
+        chunk_id = wav_data[pos:pos + 4]
+        chunk_size = int.from_bytes(wav_data[pos + 4:pos + 8], "little")
+        body = pos + 8
+        if chunk_id == b"fmt " and chunk_size >= 16 and body + 16 <= len(wav_data):
+            info["audio_format"] = int.from_bytes(wav_data[body:body + 2], "little")
+            info["channels"] = int.from_bytes(wav_data[body + 2:body + 4], "little")
+            info["sample_rate"] = int.from_bytes(wav_data[body + 4:body + 8], "little")
+            info["block_align"] = int.from_bytes(wav_data[body + 12:body + 14], "little")
+            info["bits_per_sample"] = int.from_bytes(wav_data[body + 14:body + 16], "little")
+            if info["audio_format"] == 0xFFFE and chunk_size >= 40 and body + 26 <= len(wav_data):
+                # WAVE_FORMAT_EXTENSIBLE：真实编码格式在 SubFormat GUID 的前两个字节
+                info["audio_format"] = int.from_bytes(wav_data[body + 24:body + 26], "little")
+            fmt_found = True
+        elif chunk_id == b"data":
+            info["data_offset"] = body
+            info["data_size"] = chunk_size
+            info["extra_bytes"] = max(0, pos - 36)
+            break
+        pos = body + chunk_size + (chunk_size & 1)
+
+    if not fmt_found:
+        info["error"] = "缺少 fmt 数据块"
+        return info
+
+    info["ok"] = True
+    return info
+
+
+def _wav_payload_to_pcm16(payload, audio_format, bits_per_sample):
+    """把 data 块里的音频负载转换成 16 位小端 PCM 字节。"""
+    if audio_format == 1:  # PCM
+        if bits_per_sample == 16:
+            return payload[:len(payload) // 2 * 2]
+        if bits_per_sample == 8:
+            out = array.array("h", ((b - 128) << 8 for b in payload))
+            return out.tobytes()
+        if bits_per_sample == 24:
+            usable = len(payload) // 3 * 3
+            out = bytearray(usable // 3 * 2)
+            out[0::2] = payload[1:usable:3]
+            out[1::2] = payload[2:usable:3]
+            return bytes(out)
+        if bits_per_sample == 32:
+            usable = len(payload) // 4 * 4
+            out = bytearray(usable // 4 * 2)
+            out[0::2] = payload[2:usable:4]
+            out[1::2] = payload[3:usable:4]
+            return bytes(out)
+        raise ValueError(f"不支持的 PCM 位深：{bits_per_sample} 位")
+    if audio_format == 3:  # IEEE Float
+        if bits_per_sample == 32:
+            count = len(payload) // 4
+            values = struct.unpack(f"<{count}f", payload[:count * 4])
+        elif bits_per_sample == 64:
+            count = len(payload) // 8
+            values = struct.unpack(f"<{count}d", payload[:count * 8])
+        else:
+            raise ValueError(f"不支持的浮点位深：{bits_per_sample} 位")
+        out = array.array("h", (
+            max(-32768, min(32767, int(round(value * 32767))))
+            for value in values
+        ))
+        return out.tobytes()
+    raise ValueError(f"不支持的 WAV 编码格式（format={audio_format}），仅支持 PCM 或 IEEE Float")
+
+
+def _pcm16_to_stereo(pcm16, channels):
+    """把 16 位 PCM 转成双声道：单声道复制一份，多声道取前两个声道。"""
+    if channels == 2:
+        return pcm16
+    if channels < 1:
+        raise ValueError("声道数无效")
+    samples = array.array("h")
+    samples.frombytes(pcm16[:len(pcm16) // 2 * 2])
+    frames = len(samples) // channels
+    out = array.array("h", [0]) * (frames * 2)
+    if channels == 1:
+        out[0::2] = samples[:frames]
+        out[1::2] = samples[:frames]
+    else:
+        out[0::2] = samples[0:frames * channels:channels]
+        out[1::2] = samples[1:frames * channels:channels]
+    return out.tobytes()
+
+
+def _resample_pcm16(pcm16, source_rate, target_rate, channels=2):
+    """把 16 位 PCM 重采样到目标采样率。优先使用标准库 audioop，缺失时退回线性插值。"""
+    if source_rate == target_rate or not pcm16:
+        return pcm16
+    try:
+        import audioop  # Python 3.13 起已从标准库移除，因此下面还有纯 Python 兜底
+        converted, _state = audioop.ratecv(pcm16, 2, channels, source_rate, target_rate, None)
+        return converted
+    except Exception:
+        pass
+    samples = array.array("h")
+    samples.frombytes(pcm16)
+    frames = len(samples) // channels
+    if frames <= 1:
+        return pcm16
+    out_frames = max(1, int(round(frames * target_rate / source_rate)))
+    out = array.array("h", [0]) * (out_frames * channels)
+    step = source_rate / target_rate
+    last = frames - 1
+    for i in range(out_frames):
+        pos = i * step
+        i0 = int(pos)
+        if i0 >= last:
+            for c in range(channels):
+                out[i * channels + c] = samples[last * channels + c]
+            continue
+        frac = pos - i0
+        base = i0 * channels
+        nxt = base + channels
+        for c in range(channels):
+            a = samples[base + c]
+            b = samples[nxt + c]
+            out[i * channels + c] = int(round(a + (b - a) * frac))
+    return out.tobytes()
+
+
+def build_wechat_wav_header(data_size):
+    """生成微信使用的标准 44 字节 WAV 头（44100Hz、16 位、双声道 PCM）。"""
+    block_align = WECHAT_WAV_CHANNELS * (WECHAT_WAV_BITS // 8)
+    return (
+        b"RIFF" + struct.pack("<I", 36 + data_size) + b"WAVE"
+        + b"fmt " + struct.pack(
+            "<IHHIIHH", 16, 1, WECHAT_WAV_CHANNELS, WECHAT_WAV_SAMPLE_RATE,
+            WECHAT_WAV_SAMPLE_RATE * block_align, block_align, WECHAT_WAV_BITS
+        )
+        + b"data" + struct.pack("<I", data_size)
+    )
+
+
+def convert_wav_to_wechat_pcm(wav_data, wav_info=None):
+    """把任意合法 WAV 规范成微信要求的 44100Hz / 16 位 / 双声道 PCM 数据。
+
+    返回 (pcm16_bytes, changes)：changes 是本次做过的转换说明列表；失败时抛出 ValueError。
+    """
+    if wav_info is None:
+        wav_info = parse_wav_info(wav_data)
+    if not wav_info.get("ok"):
+        raise ValueError(wav_info.get("error") or "无效的WAV文件头")
+
+    channels = wav_info.get("channels") or 0
+    rate = wav_info.get("sample_rate") or 0
+    bits = wav_info.get("bits_per_sample") or 0
+    audio_format = wav_info.get("audio_format") or 0
+    if channels < 1:
+        raise ValueError("声道数无效")
+    if rate < 1:
+        raise ValueError("采样率无效")
+
+    data_offset = wav_info.get("data_offset")
+    if data_offset is None:
+        raise ValueError("缺少 data 数据块")
+    data_size = wav_info.get("data_size")
+    if not data_size or data_size <= 0:
+        data_size = len(wav_data) - data_offset
+    payload = wav_data[data_offset:data_offset + data_size]
+    if not payload:
+        raise ValueError("WAV 中没有音频数据")
+
+    changes = []
+    if wav_info.get("extra_bytes"):
+        changes.append(f"移除 {wav_info['extra_bytes']} 字节额外元数据")
+    if audio_format != 1 or bits != WECHAT_WAV_BITS:
+        changes.append(f"{bits} 位 format={audio_format} → 16 位 PCM")
+
+    pcm16 = _wav_payload_to_pcm16(payload, audio_format, bits)
+
+    if channels != WECHAT_WAV_CHANNELS:
+        changes.append(f"{channels} 声道 → 双声道")
+        pcm16 = _pcm16_to_stereo(pcm16, channels)
+
+    if rate != WECHAT_WAV_SAMPLE_RATE:
+        changes.append(f"{rate}Hz → {WECHAT_WAV_SAMPLE_RATE}Hz")
+        pcm16 = _resample_pcm16(pcm16, rate, WECHAT_WAV_SAMPLE_RATE, WECHAT_WAV_CHANNELS)
+
+    pcm16 = pcm16[:len(pcm16) // 4 * 4]
+    return pcm16, changes
 
 # ======================
 # ====================== Windows 系统接口固定常量区域 ======================
@@ -388,8 +620,66 @@ def replace_resource(dll_path, resource_info, new_wav_path, log_emitter_signal=N
 # ====================== 微信运行状态检查区域 ======================
 # ======================
 # 替换资源前需要确认微信进程是否仍在运行，避免文件占用或写入风险。
+WECHAT_PROCESS_IMAGES = ("WeChat.exe", "Weixin.exe")
+
+
+def _list_running_process_images():
+    """用 Toolhelp32 快照枚举当前进程映像名（小写）。
+
+    比每次都启动 tasklist 子进程快得多，适合 2.5 秒一次的运行状态轮询。
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_void_p),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    images = set()
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            images.add(entry.szExeFile.lower())
+            ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return images
+
+
+def get_running_wechat_processes():
+    """返回当前正在运行的微信主进程名：3.x 为 WeChat.exe，4.x 为 Weixin.exe。"""
+    images = _list_running_process_images()
+    return [name for name in WECHAT_PROCESS_IMAGES if name.lower() in images]
+
+
 def check_wechat_running(app_instance=None):
-    """检查微信进程是否正在运行 (仅限Windows)."""
+    """检查微信进程是否正在运行 (仅限Windows)，同时识别 3.x 的 WeChat.exe 与 4.x 的 Weixin.exe。"""
     def _log(message, level="info"):
         if app_instance and hasattr(app_instance, 'log_signal'):
             app_instance.log_signal.emit(level, message)
@@ -397,34 +687,18 @@ def check_wechat_running(app_instance=None):
             print(f"[CHECK_WECHAT_RUNNING][{level.upper()}] {message}") # 非界面环境下输出到控制台
 
     try:
-        # 使用系统进程列表命令查找进程
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = subprocess.SW_HIDE # 隐藏命令行窗口
-
-        process = subprocess.Popen(['tasklist', '/FI', 'IMAGENAME eq WeChat.exe'],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, startupinfo=startupinfo)
-        stdout, stderr = process.communicate(timeout=5) # 增加超时，避免进程检查卡住
-        
-        if process.returncode != 0:
-            _log(f"tasklist命令执行失败。返回码: {process.returncode}.错误输出: {stderr.strip()}", "error")
-            # 进程列表命令失败时提示用户手动确认，避免静默忽略潜在文件占用风险。
-            if app_instance: # 仅在界面环境中弹窗
-                 QMessageBox.warning(app_instance, "进程检查失败", 
-                                    "无法通过tasklist命令确认微信是否运行。\n为确保安全，请手动关闭微信后再继续操作，或忽略此警告自行承担风险。")
-            return False # 警告后允许继续操作
-            
-        if 'WeChat.exe' in stdout:
-            _log("检测到微信正在运行。", "warning")
+        running = get_running_wechat_processes()
+        if running:
+            _log(f"检测到微信正在运行（{'、'.join(running)}）。", "warning")
             return True
-            
         _log("未检测到微信运行。", "info")
         return False
-    except subprocess.TimeoutExpired:
-        _log("tasklist命令执行超时。", "error")
-        if app_instance:
-            QMessageBox.warning(app_instance, "进程检查超时", 
-                                "检查微信进程是否运行的操作超时。\n为确保安全，请手动关闭微信后再继续操作，或忽略此警告自行承担风险。")
+    except Exception as exc:
+        _log(f"检查微信进程失败: {exc}", "error")
+        # 进程检查失败时提示用户手动确认，避免静默忽略潜在文件占用风险。
+        if app_instance: # 仅在界面环境中弹窗
+            QMessageBox.warning(app_instance, "进程检查失败",
+                                "无法确认微信是否正在运行。\n为确保安全，请手动关闭微信后再继续操作，或忽略此警告自行承担风险。")
         return False # 警告后允许继续操作
 
 def is_admin_quiet():
@@ -437,22 +711,11 @@ def is_admin_quiet():
         return False
 
 def is_wechat_running_quiet():
-    """静默检查微信进程是否正在运行。"""
+    """静默检查微信进程是否正在运行（同时识别 WeChat.exe 与 Weixin.exe）。"""
     if platform.system() != "Windows":
         return False
     try:
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = subprocess.SW_HIDE
-        process = subprocess.Popen(
-            ['tasklist', '/FI', 'IMAGENAME eq WeChat.exe'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            startupinfo=startupinfo
-        )
-        stdout, _stderr = process.communicate(timeout=3)
-        return process.returncode == 0 and 'WeChat.exe' in stdout
+        return bool(get_running_wechat_processes())
     except Exception:
         return False
 
@@ -463,21 +726,8 @@ def is_file_occupied_quiet(file_path):
     try:
         with open(file_path, "rb+"):
             return False
-    except PermissionError:
+    except Exception:
         return True
-    except OSError:
-        return True
-    except FileNotFoundError: # 进程列表命令可能不存在于某些精简系统
-        _log("无法执行tasklist命令来检查微信进程。请确保tasklist在系统路径中。", "error")
-        if app_instance:
-            QMessageBox.critical(app_instance, "错误", "无法找到tasklist.exe命令，无法检测微信进程。\n请确保您的Windows系统包含此工具。")
-        return True # 无法验证微信状态时阻止操作
-    except Exception as e:
-        _log(f"检查微信进程时发生未知错误: {e}", "error")
-        if app_instance:
-            QMessageBox.warning(app_instance, "进程检查出错", 
-                                f"检查微信进程时发生错误: {e}\n为确保安全，请手动关闭微信后再继续操作。")
-        return False # 警告后允许继续操作
 
 # ======================
 # ====================== 点赞记录辅助函数 ======================
@@ -2815,7 +3065,7 @@ class WeixinScanThread(BaseWorkerThread):
                 if idx < 4:
                     continue
                 length = int.from_bytes(data[idx-4:idx], "big")
-                if length > len(data):
+                if length <= 0 or idx + length > len(data):
                     self.log_signal.emit("warning", f"Sound {i} 长度异常: 0x{length:08X}")
                     continue
 
@@ -2868,30 +3118,39 @@ class WeixinReplaceThread(BaseWorkerThread):
             with open(self.new_wav_path, "rb") as wf:
                 wav_data = wf.read()
 
-            if not (len(wav_data) >= 16 and wav_data[:4] == b"RIFF" and wav_data[8:15] == b"WAVEfmt"):
-                self.log_signal.emit("error", "无效的WAV文件头")
+            wav_info = parse_wav_info(wav_data)
+            if not wav_info["ok"]:
+                self.log_signal.emit("error", f"无效的WAV文件头：{wav_info['error']}")
                 self.replace_finished.emit(False)
                 return
 
-            rate = int.from_bytes(wav_data[0x18:0x1C], "little") if len(wav_data) >= 0x1C else 0
-            if rate != 44100:
-                self.log_signal.emit("warning", f"WAV 采样率为 {rate}Hz，期望 44100Hz")
+            try:
+                pcm16, changes = convert_wav_to_wechat_pcm(wav_data, wav_info)
+            except ValueError as exc:
+                self.log_signal.emit("error", f"WAV 无法转换为微信支持的格式：{exc}")
+                self.replace_finished.emit(False)
+                return
 
-            if wav_data[0x24:0x28] != b"data":
-                data_pos = wav_data.find(b"data", 0x24)
-                if data_pos == -1 or data_pos + 8 > len(wav_data):
-                    self.log_signal.emit("warning", "WAV数据块(data)未找到，将不修改音频内容。")
-                else:
-                    skipped = wav_data[0x24:data_pos]
-                    self.log_signal.emit("warning", f"WAV包含 {len(skipped):X} 字节额外元数据，将保留原样，不做移除。")
+            if changes:
+                self.log_signal.emit("info", "已将 WAV 转换为微信支持的格式：" + "；".join(changes))
 
-            if len(wav_data) > wav_length:
-                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过长: 0x{len(wav_data):X} > 0x{wav_length:X}，将按 BetterWX 逻辑截断写入。")
-                wav_data = wav_data[:wav_length]
-            elif len(wav_data) < wav_length:
-                pad_count = wav_length - len(wav_data)
-                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过短: 0x{len(wav_data):X} < 0x{wav_length:X}，将按 BetterWX 逻辑补 0x{pad_count:X} 字节写入。")
-                wav_data += b"\x00" * pad_count
+            if wav_length < 44:
+                self.log_signal.emit("error", f"{self.sound_label} 槽位长度异常: 0x{wav_length:X}")
+                self.replace_finished.emit(False)
+                return
+
+            # 微信按固定的 44 字节头 + 44100Hz 16 位双声道 PCM 解码，头长度和采样率都不能变。
+            max_pcm = (wav_length - 44) // 4 * 4
+            if len(pcm16) > max_pcm:
+                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过长: 0x{44 + len(pcm16):X} > 0x{wav_length:X}，将按 BetterWX 逻辑截断写入。")
+                pcm16 = pcm16[:max_pcm]
+            elif len(pcm16) < max_pcm:
+                pad_count = wav_length - 44 - len(pcm16)
+                self.log_signal.emit("warning", f"{self.sound_label} WAV文件过短: 0x{44 + len(pcm16):X} < 0x{wav_length:X}，将按 BetterWX 逻辑补 0x{pad_count:X} 字节写入。")
+
+            wav_data = build_wechat_wav_header(len(pcm16)) + pcm16
+            if len(wav_data) < wav_length:
+                wav_data += b"\x00" * (wav_length - len(wav_data))
 
             # 创建备份
             bak = self.dll_path + ".bak"
@@ -2912,7 +3171,7 @@ class WeixinReplaceThread(BaseWorkerThread):
                 self.replace_finished.emit(False)
                 return
 
-            self.log_signal.emit("success", f"{self.sound_label} 已按原始音频内容写入。")
+            self.log_signal.emit("success", f"{self.sound_label} 已写入（微信标准 44100Hz / 16 位 / 双声道 PCM WAV）。")
             self.replace_finished.emit(True)
         except Exception as e:
             self.log_signal.emit("error", f"替换失败: {e}")
@@ -3080,39 +3339,72 @@ class OnlineRingtoneDownloadThread(BaseWorkerThread):
         self.original_title = original_title
         self.is_for_playback = is_for_playback
 
+    @staticmethod
+    def _is_valid_wav_file(file_path):
+        try:
+            with open(file_path, "rb") as f:
+                head = f.read(12)
+            return len(head) == 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+        except OSError:
+            return False
+
     def run(self):
         temp_file_path = ""
         success = False
+        part_file_path = ""
         try:
-            self.log_signal.emit("info", f"正在从 {self.file_url} 下载铃声 '{self.original_title}'")
-            response = requests.get(self.file_url, stream=True, timeout=20)
-            response.raise_for_status()
-
             # 创建临时文件保存下载的音频。
             # 为了便于用户查看，临时文件保存到程序目录下的临时下载目录。
-            temp_save_dir = os.path.join(os.path.dirname(sys.argv[0]), "temp_downloads")
+            temp_save_dir = os.path.join(get_app_dir(), "temp_downloads")
             if not os.path.exists(temp_save_dir):
                 os.makedirs(temp_save_dir, exist_ok=True)
             
             # 清理标题中的非法字符，用作临时文件名的一部分。
             safe_filename_base = "".join(c if c.isalnum() or c in (' ','-','_') else '_' for c in self.original_title)
             safe_filename_base = safe_filename_base.replace(' ', '_')[:50] # 限制文件名长度
-            temp_filename = f"temp_{safe_filename_base}_{int(time.time())}.wav"
+            # 用下载地址的哈希做文件名后缀：同一个铃声不管试听多少次、试听还是应用，
+            # 都落在同一个文件上，已经下载过就直接复用，不再重复下载。
+            url_digest = hashlib.sha1(self.file_url.encode("utf-8")).hexdigest()[:10]
+            temp_filename = f"temp_{safe_filename_base}_{url_digest}.wav"
             temp_file_path = os.path.join(temp_save_dir, temp_filename)
 
-            with open(temp_file_path, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
-            
-            self.log_signal.emit("success", f"'{self.original_title}' 已下载到 {temp_file_path}")
-            success = True
+            if os.path.exists(temp_file_path) and self._is_valid_wav_file(temp_file_path):
+                self.log_signal.emit("info", f"'{self.original_title}' 已下载过，直接复用：{temp_file_path}")
+                success = True
+            else:
+                self.log_signal.emit("info", f"正在从 {self.file_url} 下载铃声 '{self.original_title}'")
+                response = requests.get(self.file_url, stream=True, timeout=20)
+                response.raise_for_status()
+
+                # 先写 .part 临时文件，校验通过后再原子改名，避免留下半截文件被当成缓存复用。
+                part_file_path = temp_file_path + ".part"
+                with open(part_file_path, 'wb') as f:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            f.write(chunk)
+
+                if not self._is_valid_wav_file(part_file_path):
+                    raise ValueError("下载到的内容不是有效的 WAV 文件")
+
+                os.replace(part_file_path, temp_file_path)
+                part_file_path = ""
+                self.log_signal.emit("success", f"'{self.original_title}' 已下载到 {temp_file_path}")
+                success = True
 
         except requests.exceptions.RequestException as e:
             self.log_signal.emit("error", f"从 {self.file_url} 下载 '{self.original_title}' 失败: {e}")
+        except ValueError as e:
+            self.log_signal.emit("error", f"下载 '{self.original_title}' 的内容无效: {e}")
         except IOError as e:
             self.log_signal.emit("error", f"写入 '{self.original_title}' 的临时文件失败: {e}")
         except Exception as e:
             self.log_signal.emit("error", f"下载 '{self.original_title}' 时发生未知错误: {e}")
+        finally:
+            if part_file_path and os.path.exists(part_file_path):
+                try:
+                    os.remove(part_file_path)
+                except OSError:
+                    pass
 
         if self.is_for_playback:
             self.download_finished.emit(temp_file_path if success else "", self.original_title, success)

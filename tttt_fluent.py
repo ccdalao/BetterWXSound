@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import wave
+import html
 import configparser
 import platform
 import ctypes
@@ -51,7 +52,8 @@ from qfluentwidgets import (
 import tttt as legacy
 
 
-CONFIG_FILE = "config.ini"
+APP_DIR = Path(legacy.get_app_dir())
+CONFIG_FILE = str(APP_DIR / "config.ini")
 FIRST_RUN_SECTION = "TutorialPyQt"
 FIRST_RUN_KEY = "first_run_completed_pyqt"
 LIKED_RINGTONES_SECTION = "LikedRingtones"
@@ -276,8 +278,6 @@ class SidebarImageWidget(NavigationWidget):
 
 class FluentSoundEditor(FluentWindow):
     log_signal = pyqtSignal(str, str)
-    online_ringtones_fetched_signal = pyqtSignal(list, dict)
-    online_ringtone_downloaded_signal = pyqtSignal(str, str)
     online_ringtone_like_updated_signal = pyqtSignal(int, int, bool)
 
     def __init__(self):
@@ -294,7 +294,6 @@ class FluentSoundEditor(FluentWindow):
         self.weixin_sound_entries = {}
         self.detected_dll_candidates = []
         self.current_sound_target = "notify"
-        self.pending_apply_sound_target = None
         self.online_ringtone_cache = {}
         self.last_online_fetch_key = None
         self.current_online_page = 1
@@ -302,10 +301,12 @@ class FluentSoundEditor(FluentWindow):
         self.status_message_labels = []
         self.default_wav_labels = []
         self.runtime_status_groups = []
-        self.cache_dir = Path("cache")
+        self._active_workers = set()
+        self._playback_token = 0
+        self.cache_dir = APP_DIR / "cache"
         self.cache_dir.mkdir(exist_ok=True)
         self.sidebar_image_path = self.cache_dir / "sidebar_my.png"
-        self.default_backup_dir = Path(DEFAULT_BACKUP_DIR)
+        self.default_backup_dir = APP_DIR / DEFAULT_BACKUP_DIR
         self.default_backup_dir.mkdir(exist_ok=True)
         self._ensure_default_notify_backup()
 
@@ -658,8 +659,6 @@ class FluentSoundEditor(FluentWindow):
         self.sort_by_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
         self.sort_order_combo.currentIndexChanged.connect(lambda: self._fetch_online_ringtones(page=1))
 
-        self.online_ringtones_fetched_signal.connect(self._on_online_ringtones_fetched)
-        self.online_ringtone_downloaded_signal.connect(self._on_online_ringtone_downloaded)
         self.online_ringtone_like_updated_signal.connect(self._on_online_ringtone_like_updated)
 
     def _set_local_sound_target(self, target):
@@ -759,7 +758,9 @@ class FluentSoundEditor(FluentWindow):
             "info": "#323130",
         }
         color = colors.get(level.lower(), "#323130")
-        self.log_text_edit.append(f'<span style="color:{color};">[{timestamp}] [{level.upper()}] {message}</span>')
+        # 日志正文按纯文本转义，路径/报错里出现 < > & 时不会被当成 HTML 吞掉
+        safe_message = html.escape(str(message))
+        self.log_text_edit.append(f'<span style="color:{color};">[{timestamp}] [{level.upper()}] {safe_message}</span>')
         self.log_text_edit.ensureCursorVisible()
 
     def _update_button_states(self):
@@ -843,13 +844,27 @@ class FluentSoundEditor(FluentWindow):
             size_kb = os.path.getsize(self.new_wav_path) / 1024
             duration = 0
             rate = 0
+            wav_info = None
             try:
-                with wave.open(self.new_wav_path, "rb") as wav_file:
-                    frames = wav_file.getnframes()
-                    rate = wav_file.getframerate()
-                    duration = frames / rate if rate else 0
+                with open(self.new_wav_path, "rb") as wav_file:
+                    wav_info = legacy.parse_wav_info(wav_file.read())
             except Exception:
-                pass
+                wav_info = None
+            if wav_info and wav_info.get("ok"):
+                rate = wav_info.get("sample_rate", 0)
+                channels = max(1, wav_info.get("channels", 0))
+                bits = max(1, wav_info.get("bits_per_sample", 0))
+                data_size = wav_info.get("data_size") or 0
+                bytes_per_second = rate * channels * max(1, bits // 8)
+                duration = data_size / bytes_per_second if bytes_per_second else 0
+            else:
+                try:
+                    with wave.open(self.new_wav_path, "rb") as wav_file:
+                        frames = wav_file.getnframes()
+                        rate = wav_file.getframerate()
+                        duration = frames / rate if rate else 0
+                except Exception:
+                    pass
             rate_text = f"{rate}Hz" if rate else "未知"
             duration_text = f"{duration:.3f}秒" if duration else "未知"
             target = self._get_selected_sound_target()
@@ -858,12 +873,23 @@ class FluentSoundEditor(FluentWindow):
             target_limit = selected_entry.get("length") if selected_entry else target_info.get("length")
             limit_text = f"0x{target_limit:08X}" if target_limit else "按资源实际长度"
             self.wav_meta_label.setText(f'<span style="color:#323130;">📄 大小：</span><span style="color:#0f6cbd;">{size_kb:.1f} KB</span>    <span style="color:#323130;">⏱ 时长：</span><span style="color:#0f6cbd;">{duration_text}</span>    <span style="color:#323130;">🎚 采样率：</span><span style="color:#0f6cbd;">{rate_text}</span>    <span style="color:#323130;">📏 当前目标写入长度：</span><span style="color:#c50f1f;">{limit_text}</span>')
-            if rate == 44100:
+            is_wechat_format = bool(
+                wav_info and wav_info.get("ok")
+                and wav_info.get("audio_format") == 1
+                and wav_info.get("sample_rate") == 44100
+                and wav_info.get("channels") == 2
+                and wav_info.get("bits_per_sample") == 16
+                and wav_info.get("data_offset") == 44
+            )
+            if is_wechat_format:
                 self.wav_check_badge.setText('<span style="color:#107c10;font-weight:600;">✅ 格式正确</span>')
                 self.log_signal.emit("success", f"WAV 校验通过：{size_kb:.1f} KB，{duration_text}，{rate_text}")
+            elif wav_info and wav_info.get("ok"):
+                self.wav_check_badge.setText('<span style="color:#0f6cbd;font-weight:600;">🔧 替换时自动转换</span>')
+                self.log_signal.emit("info", f"WAV 为 {rate_text} / {wav_info.get('channels')} 声道 / {wav_info.get('bits_per_sample')} 位，替换时会自动转换为微信要求的 44100Hz 双声道 16 位 PCM。")
             else:
-                self.wav_check_badge.setText('<span style="color:#8a5a00;font-weight:600;">⚠ 建议 44100Hz</span>')
-                self.log_signal.emit("warning", f"WAV 采样率为 {rate_text}，建议 44100Hz。")
+                self.wav_check_badge.setText('<span style="color:#c50f1f;font-weight:600;">❌ 不是有效 WAV</span>')
+                self.log_signal.emit("warning", f"无法解析 WAV 文件头：{(wav_info or {}).get('error') or '未知原因'}")
         except Exception:
             self.wav_meta_label.setText('<span style="color:#c50f1f;">❌ 解析失败</span>')
             self.wav_check_badge.setText('<span style="color:#c50f1f;">❌ 未校验</span>')
@@ -1080,23 +1106,33 @@ class FluentSoundEditor(FluentWindow):
             return
         self._auto_detect_dll_path()
 
+    def _track_worker(self, worker):
+        """持有后台线程引用直到线程真正结束，避免线程还在运行时被垃圾回收导致程序崩溃。"""
+        self._active_workers.add(worker)
+        worker.finished.connect(lambda w=worker: self._active_workers.discard(w))
+        return worker
+
     def _start_silent_extract_thread(self):
         self.progress_bar.setVisible(True)
         self.log_signal.emit("info", f"开始后台提取资源信息：{os.path.basename(self.dll_path)}")
-        self.extract_worker = legacy.ExtractThread(self.dll_path, self)
-        self.extract_worker.extract_finished.connect(self._on_silent_extract_finished)
-        self.extract_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.ExtractThread(self.dll_path, self)
+        worker.extract_finished.connect(lambda resource_info, w=worker: self._on_silent_extract_finished(resource_info, w.dll_path))
+        worker.log_signal.connect(self.log_signal.emit)
+        self.extract_worker = self._track_worker(worker)
         self.extract_worker.start()
 
     def _start_weixin_silent_scan(self):
         self.progress_bar.setVisible(True)
         self.log_signal.emit("info", f"开始后台扫描微信 4.x 内嵌音频：{os.path.basename(self.dll_path)}")
-        self.weixin_scan_worker = legacy.WeixinScanThread(self.dll_path, self)
-        self.weixin_scan_worker.scan_finished.connect(self._on_weixin_scan_finished)
-        self.weixin_scan_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.WeixinScanThread(self.dll_path, self)
+        worker.scan_finished.connect(lambda sound_entries, w=worker: self._on_weixin_scan_finished(sound_entries, w.dll_path))
+        worker.log_signal.connect(self.log_signal.emit)
+        self.weixin_scan_worker = self._track_worker(worker)
         self.weixin_scan_worker.start()
 
-    def _on_silent_extract_finished(self, resource_info):
+    def _on_silent_extract_finished(self, resource_info, dll_path=None):
+        if dll_path is not None and dll_path != self.dll_path:
+            return  # 用户已经换了别的资源文件，丢弃过期结果
         self.resource_info = resource_info
         self.progress_bar.setVisible(False)
         self._update_button_states()
@@ -1107,7 +1143,9 @@ class FluentSoundEditor(FluentWindow):
             self.log_signal.emit("error", "未能加载旧版微信资源信息。")
             self._show_error("资源分析失败", "未能加载资源信息。")
 
-    def _on_weixin_scan_finished(self, sound_entries):
+    def _on_weixin_scan_finished(self, sound_entries, dll_path=None):
+        if dll_path is not None and dll_path != self.dll_path:
+            return  # 用户已经换了别的资源文件，丢弃过期结果
         self.weixin_sound_entries = sound_entries if isinstance(sound_entries, dict) else {}
         self._backup_weixin_default_sounds()
         self.progress_bar.setVisible(False)
@@ -1127,13 +1165,7 @@ class FluentSoundEditor(FluentWindow):
             return
         if not self.weixin_sound_entries:
             return
-        try:
-            with open(self.dll_path, "rb") as source_file:
-                data = source_file.read()
-        except Exception as exc:
-            self.log_signal.emit("warning", f"默认声音备份失败，无法读取 Weixin.dll：{exc}")
-            return
-
+        pending = []
         for target, entry in self.weixin_sound_entries.items():
             file_name = WEIXIN_SOUND_TARGETS.get(target, {}).get("default_file", f"Default_{target}.wav")
             backup_path = self.default_backup_dir / file_name
@@ -1143,27 +1175,43 @@ class FluentSoundEditor(FluentWindow):
 
             offset = int(entry.get("data_offset", 0))
             length = int(entry.get("length", 0))
-            if offset <= 0 or length <= 0 or offset + length > len(data):
+            if offset <= 0 or length <= 0:
                 self.log_signal.emit("warning", f"{SOUND_TYPE_LABELS.get(target, target)} 默认备份跳过：资源边界异常。")
                 continue
+            pending.append((target, backup_path, offset, length))
+        if not pending:
+            return
 
-            wav_data = data[offset:offset + length]
-            if not (len(wav_data) >= 16 and wav_data[:4] == b"RIFF" and wav_data[8:15] == b"WAVEfmt"):
-                self.log_signal.emit("warning", f"{SOUND_TYPE_LABELS.get(target, target)} 默认备份跳过：不是有效 WAV。")
-                continue
-
-            try:
-                with open(backup_path, "wb") as backup_file:
-                    backup_file.write(wav_data)
-                self.log_signal.emit("success", f"已备份 {SOUND_TYPE_LABELS.get(target, target)} 默认声音：{backup_path}，大小 0x{length:08X}")
-            except Exception as exc:
-                self.log_signal.emit("warning", f"{SOUND_TYPE_LABELS.get(target, target)} 默认备份写入失败：{exc}")
+        # 只按偏移读取需要的那两段声音数据，不再把整个 Weixin.dll 读进内存（避免界面卡顿）。
+        try:
+            with open(self.dll_path, "rb") as source_file:
+                file_size = os.fstat(source_file.fileno()).st_size
+                for target, backup_path, offset, length in pending:
+                    label = SOUND_TYPE_LABELS.get(target, target)
+                    if offset + length > file_size:
+                        self.log_signal.emit("warning", f"{label} 默认备份跳过：资源边界异常。")
+                        continue
+                    source_file.seek(offset)
+                    wav_data = source_file.read(length)
+                    if not legacy.parse_wav_info(wav_data)["ok"]:
+                        self.log_signal.emit("warning", f"{label} 默认备份跳过：不是有效 WAV。")
+                        continue
+                    try:
+                        backup_path.write_bytes(wav_data)
+                        self.log_signal.emit("success", f"已备份 {label} 默认声音：{backup_path}，大小 0x{length:08X}")
+                    except Exception as exc:
+                        self.log_signal.emit("warning", f"{label} 默认备份写入失败：{exc}")
+        except Exception as exc:
+            self.log_signal.emit("warning", f"默认声音备份失败，无法读取 Weixin.dll：{exc}")
 
     def _start_replace_thread(self):
+        self._start_replace_with_wav(self.new_wav_path)
+
+    def _start_replace_with_wav(self, wav_path):
         if legacy.check_wechat_running(self):
             self._show_fluent_message("🚫 操作被阻止", "检测到微信正在运行，请先完全关闭微信。", "error")
             return
-        if not self.new_wav_path or not os.path.exists(self.new_wav_path):
+        if not wav_path or not os.path.exists(wav_path):
             self._show_fluent_message("⚠ 缺少 WAV 文件", "请先选择有效的 WAV 文件。", "warning")
             return
         base = os.path.basename(self.dll_path).lower() if self.dll_path else ""
@@ -1172,7 +1220,7 @@ class FluentSoundEditor(FluentWindow):
             if not entry:
                 self._show_fluent_message("⚠ 资源未定位", f"未定位到 {self._get_selected_sound_target_label()}。", "warning")
                 return
-            self.replace_worker = legacy.WeixinReplaceThread(self.dll_path, entry, self.new_wav_path, self, self._get_selected_sound_target_label())
+            worker = legacy.WeixinReplaceThread(self.dll_path, entry, wav_path, self, self._get_selected_sound_target_label())
         else:
             if self._get_selected_sound_target() == "call_ring":
                 self._show_fluent_message("📞 暂不支持", "旧版微信仅支持新消息通知。", "warning")
@@ -1180,11 +1228,12 @@ class FluentSoundEditor(FluentWindow):
             if not self.resource_info:
                 self._show_fluent_message("⚠ 资源未加载", "资源信息尚未加载。", "warning")
                 return
-            self.replace_worker = legacy.ReplaceThread(self.dll_path, self.resource_info, self.new_wav_path, self)
+            worker = legacy.ReplaceThread(self.dll_path, self.resource_info, wav_path, self)
         self.progress_bar.setVisible(True)
         self.replace_button.setEnabled(False)
-        self.replace_worker.replace_finished.connect(self._on_replace_finished)
-        self.replace_worker.log_signal.connect(self.log_signal.emit)
+        worker.replace_finished.connect(self._on_replace_finished)
+        worker.log_signal.connect(self.log_signal.emit)
+        self.replace_worker = self._track_worker(worker)
         self.replace_worker.start()
 
     def _on_replace_finished(self, success):
@@ -1206,11 +1255,8 @@ class FluentSoundEditor(FluentWindow):
             )
             return
         self.log_signal.emit("info", f"准备使用默认备份恢复 {target_label}：{default_path}")
-        old_path = self.new_wav_path
-        self.new_wav_path_entry.setText(default_path)
-        self._start_replace_thread()
-        if old_path:
-            self.new_wav_path = old_path
+        # 直接用默认备份作为替换源，不改动“新的 WAV 文件”输入框，避免被阻止时输入框和内部状态不一致。
+        self._start_replace_with_wav(default_path)
 
     def _play_new_wav(self):
         if self.new_wav_path and os.path.exists(self.new_wav_path):
@@ -1219,13 +1265,18 @@ class FluentSoundEditor(FluentWindow):
             self._show_fluent_message("⚠ 播放失败", "请先选择有效的 WAV 文件。", "warning")
 
     def _start_play_sound_thread(self, file_path):
+        self._playback_token += 1
+        token = self._playback_token
         self.play_new_wav_button.setEnabled(False)
-        self.sound_player_thread = legacy.SoundPlayerThread(file_path, self)
-        self.sound_player_thread.playback_finished.connect(self._on_sound_playback_finished)
-        self.sound_player_thread.log_signal.connect(self.log_signal.emit)
+        worker = legacy.SoundPlayerThread(file_path, self)
+        worker.playback_finished.connect(lambda played_path, ok, t=token: self._on_sound_playback_finished(played_path, ok, t))
+        worker.log_signal.connect(self.log_signal.emit)
+        self.sound_player_thread = self._track_worker(worker)
         self.sound_player_thread.start()
 
-    def _on_sound_playback_finished(self, file_path, success):
+    def _on_sound_playback_finished(self, file_path, success, token=None):
+        if token is not None and token != self._playback_token:
+            return  # 已经有更新的试听请求，旧播放被顶掉时不再提示“播放失败”
         self.play_new_wav_button.setEnabled(True)
         self._show_success("播放完成", os.path.basename(file_path)) if success else self._show_error("播放失败", os.path.basename(file_path))
 
@@ -1246,10 +1297,18 @@ class FluentSoundEditor(FluentWindow):
         self._clear_online_list()
         self.online_list_grid_layout.addWidget(BodyLabel("正在加载铃声列表..."), 0, 0, 1, 2)
         self.refresh_online_button.setEnabled(False)
-        self.online_fetch_worker = legacy.OnlineRingtoneFetchThread(page, sort_by, sort_order, sound_type, parent_app=self)
-        self.online_fetch_worker.fetch_finished.connect(self.online_ringtones_fetched_signal.emit)
-        self.online_fetch_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.OnlineRingtoneFetchThread(page, sort_by, sort_order, sound_type, parent_app=self)
+        worker.request_key = key
+        worker.fetch_finished.connect(lambda ringtones, pagination, w=worker: self._on_online_fetch_result(w, ringtones, pagination))
+        worker.log_signal.connect(self.log_signal.emit)
+        self.online_fetch_worker = self._track_worker(worker)
         self.online_fetch_worker.start()
+
+    def _on_online_fetch_result(self, worker, ringtones, pagination_info):
+        # 快速切换排序/翻页时先发出的请求可能后返回，过期结果直接丢弃，避免列表和缓存错位
+        if getattr(worker, "request_key", None) != self.last_online_fetch_key:
+            return
+        self._on_online_ringtones_fetched(ringtones, pagination_info)
 
     def _clear_online_list(self):
         while self.online_list_grid_layout.count():
@@ -1273,8 +1332,9 @@ class FluentSoundEditor(FluentWindow):
                 card.applyRequested.connect(self._download_and_apply_online_ringtone)
                 card.likeRequested.connect(self._like_online_ringtone)
                 self.online_list_grid_layout.addWidget(card, index // 2, index % 2)
-        self.current_online_page = pagination_info.get("page", 1)
-        self.total_online_pages = pagination_info.get("total_pages", 1)
+        if not pagination_info.get("error"):
+            self.current_online_page = pagination_info.get("page", 1)
+            self.total_online_pages = pagination_info.get("total_pages", 1)
         self.page_info_label.setText(f"页码：{self.current_online_page}/{self.total_online_pages}")
         self.prev_page_button.setEnabled(self.current_online_page > 1)
         self.next_page_button.setEnabled(self.current_online_page < self.total_online_pages)
@@ -1286,9 +1346,10 @@ class FluentSoundEditor(FluentWindow):
         if not url:
             self._show_error("播放失败", "文件地址无效。")
             return
-        self.temp_download_worker = legacy.OnlineRingtoneDownloadThread(url, title, is_for_playback=True, parent_app=self)
-        self.temp_download_worker.download_finished.connect(self._on_temp_ringtone_for_playback_downloaded)
-        self.temp_download_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.OnlineRingtoneDownloadThread(url, title, is_for_playback=True, parent_app=self)
+        worker.download_finished.connect(self._on_temp_ringtone_for_playback_downloaded)
+        worker.log_signal.connect(self.log_signal.emit)
+        self.temp_download_worker = self._track_worker(worker)
         self.temp_download_worker.start()
 
     def _on_temp_ringtone_for_playback_downloaded(self, temp_file_path, title, success):
@@ -1300,32 +1361,37 @@ class FluentSoundEditor(FluentWindow):
     def _download_and_apply_online_ringtone(self, ringtone_data):
         url = ringtone_data.get("full_filepath")
         title = ringtone_data.get("title", "在线铃声")
+        sound_type = ringtone_data.get("sound_type", "notify")
         if not url:
             self._show_error("下载失败", "文件地址无效。")
             return
-        self.pending_apply_sound_target = ringtone_data.get("sound_type", "notify")
-        self.apply_download_worker = legacy.OnlineRingtoneDownloadThread(url, title, is_for_playback=False, parent_app=self)
-        self.apply_download_worker.download_finished_for_apply.connect(self.online_ringtone_downloaded_signal.emit)
-        self.apply_download_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.OnlineRingtoneDownloadThread(url, title, is_for_playback=False, parent_app=self)
+        # 把铃声类型随本次下载绑定，连续点多个“应用”时不会串到别的铃声上
+        worker.download_finished_for_apply.connect(
+            lambda temp_file_path, original_title, st=sound_type: self._on_online_ringtone_downloaded(temp_file_path, original_title, st)
+        )
+        worker.log_signal.connect(self.log_signal.emit)
+        self.apply_download_worker = self._track_worker(worker)
         self.apply_download_worker.start()
 
-    def _on_online_ringtone_downloaded(self, temp_file_path, original_title):
+    def _on_online_ringtone_downloaded(self, temp_file_path, original_title, sound_type="notify"):
         if temp_file_path and os.path.exists(temp_file_path):
-            self.local_target_switcher.setCurrentItem(self.pending_apply_sound_target or "notify")
-            self._set_local_sound_target(self.pending_apply_sound_target or "notify")
+            sound_type = sound_type or "notify"
+            self.local_target_switcher.setCurrentItem(sound_type)
+            self._set_local_sound_target(sound_type)
             self.new_wav_path_entry.setText(temp_file_path)
             self.stackedWidget.setCurrentWidget(self.local_page)
             self._show_success("已设置替换文件", f"{original_title} 已设置到本地替换页。")
         else:
             self._show_error("下载失败", original_title)
-        self.pending_apply_sound_target = None
 
     def _like_online_ringtone(self, ringtone_id):
         if not ringtone_id:
             return
-        self.like_worker = legacy.OnlineLikeRingtoneThread(ringtone_id, parent_app=self)
-        self.like_worker.like_update_finished.connect(self.online_ringtone_like_updated_signal.emit)
-        self.like_worker.log_signal.connect(self.log_signal.emit)
+        worker = legacy.OnlineLikeRingtoneThread(ringtone_id, parent_app=self)
+        worker.like_update_finished.connect(self.online_ringtone_like_updated_signal.emit)
+        worker.log_signal.connect(self.log_signal.emit)
+        self.like_worker = self._track_worker(worker)
         self.like_worker.start()
 
     def _on_online_ringtone_like_updated(self, ringtone_id, new_like_count, is_liked):
@@ -1359,7 +1425,8 @@ def main():
 
         if not is_admin:
             try:
-                script_and_args = " ".join(f'"{arg}"' if " " in arg else arg for arg in sys.argv)
+                # 打包后 sys.argv[0] 就是 exe 本身，不需要再作为参数传一遍
+                script_and_args = subprocess.list2cmdline(sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv)
                 ret = ctypes.windll.shell32.ShellExecuteW(
                     None,
                     "runas",
